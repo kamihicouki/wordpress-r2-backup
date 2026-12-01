@@ -209,12 +209,16 @@ final class SourceRootsTest extends TestCase
         iterator_to_array((new SourceRoots($site))->entries());
     }
 
-    public function testUnicodeCaseFoldCollisionsAreRejected(): void
+    public function testDistinctCaseFoldedNamesAreCapturedVerbatim(): void
     {
-        $site = Fixture::temp(); Fixture::write($site, 'straße', 'one'); Fixture::write($site, 'strasse', 'two');
-        if (lstat($site . '/straße')['ino'] === lstat($site . '/strasse')['ino']) { self::markTestSkipped('The filesystem already merges these names.'); }
-        $this->expectException(\RuntimeException::class); $this->expectExceptionMessage('Normalized source path collision');
-        iterator_to_array((new SourceRoots($site))->entries());
+        $site = Fixture::temp(); Fixture::write($site, 'Photo.jpg', 'one'); Fixture::write($site, 'photo.jpg', 'two');
+        if (lstat($site . '/Photo.jpg')['ino'] === lstat($site . '/photo.jpg')['ino']) { self::markTestSkipped('The filesystem already merges these names.'); }
+        $files = [];
+        foreach ((new SourceRoots($site))->entries() as $entry) {
+            $files[$entry['path']] = file_get_contents($entry['absolute']);
+        }
+        ksort($files);
+        self::assertSame(['Photo.jpg' => 'one', 'photo.jpg' => 'two'], $files);
     }
 
     public function testMoreThanTenThousandSiblingsAreStillStreamed(): void
