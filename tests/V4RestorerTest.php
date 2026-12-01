@@ -296,21 +296,21 @@ final class V4RestorerTest extends TestCase
         $this->restorer()->inspect($this->manifest, $this->identity(), $this->directory);
     }
 
-    /** @dataProvider recoveryMetadataBackends */
-    public function testDistinctNamesArePreservedOrRejectedBeforeDatabaseImport(string $backend): void
+    /** @dataProvider collidingPaths */
+    public function testDistinctNamesArePreservedOrRejectedBeforeDatabaseImport(string $backend, string $variant, string $first, string $second): void
     {
         $previous = getenv('WRB_RECOVERY_METADATA_BACKEND'); putenv('WRB_RECOVERY_METADATA_BACKEND=' . $backend);
-        $this->fixture('collision');
+        $this->fixture($variant);
         $probe = $this->directory . '/case-probe';
         mkdir($probe, 0700);
-        file_put_contents($probe . '/a.txt', 'one');
-        $supportsBoth = !file_exists($probe . '/A.txt');
+        file_put_contents($probe . '/' . $first, 'one');
+        $supportsBoth = !file_exists($probe . '/' . $second) && in_array($first, scandir($probe), true);
         try {
             $this->restorer()->inspect($this->manifest, $this->identity(), $this->directory);
             if ($supportsBoth) {
                 $this->recover();
-                self::assertSame('hello world', file_get_contents($this->directory . '/restored/roots/r0001/a.txt'));
-                self::assertSame('other world', file_get_contents($this->directory . '/restored/roots/r0001/A.txt'));
+                self::assertSame('hello world', file_get_contents($this->directory . '/restored/roots/r0001/' . $first));
+                self::assertSame('other world', file_get_contents($this->directory . '/restored/roots/r0001/' . $second));
                 return;
             }
             $database = $this->createMock(RecoveryDatabase::class);
@@ -320,6 +320,24 @@ final class V4RestorerTest extends TestCase
         } finally {
             putenv($previous === false ? 'WRB_RECOVERY_METADATA_BACKEND' : 'WRB_RECOVERY_METADATA_BACKEND=' . $previous);
             if (!$supportsBoth) { self::assertDirectoryDoesNotExist($this->directory . '/restored'); }
+        }
+    }
+
+    public static function collidingPaths(): iterable
+    {
+        foreach (self::recoveryMetadataBackends() as [$backend]) {
+            yield [$backend, 'collision', 'a.txt', 'A.txt'];
+            yield [$backend, 'unicode-collision', "\u{00e9}.txt", "e\u{0301}.txt"];
+        }
+    }
+
+    public function testExactDuplicatePathsStillFailBeforePublication(): void
+    {
+        $this->fixture('duplicate-path');
+        try { $this->recover(); self::fail('Repeated paths must be rejected.'); }
+        catch (RuntimeException $error) {
+            self::assertSame('Repeated v4 filesystem path.', $error->getMessage());
+            self::assertDirectoryDoesNotExist($this->directory . '/restored');
         }
     }
 
@@ -555,16 +573,19 @@ final class V4RestorerTest extends TestCase
         $sqlBytes = $variant === 'sqlite' ? $create . ";\nINSERT INTO `wp_probe` (`id`) VALUES (1);\n" : "SELECT 1;\n";
         $text = $this->content('hello world'); $sql = $this->content($sqlBytes); $members = [$text, $sql];
         if ($variant === 'extra') { $members[] = $this->content('old unreferenced content'); }
-        if ($variant === 'collision') { $members[] = $this->content('other world'); }
+        $collision = in_array($variant, ['collision', 'unicode-collision'], true);
+        if ($collision) { $members[] = $this->content('other world'); }
         $pack = V4Pack::write($this->age, $recipients, $this->directory, V4Format::scopeId($scope), 'code', $members);
         if ($variant === 'pack-mismatch') { $other = $this->content('different declared content'); unset($other['bytes']); $pack['descriptor']['members'][0] = $other; }
         $this->reader->objects[$pack['descriptor']['object']['key']] = $pack['cipherFile'];
         $textRef = $text; unset($textRef['bytes']); $textRef['pack'] = $pack['descriptor']['object']['key'];
         if ($variant === 'reference-mismatch') { $textRef = $this->content('unknown content'); unset($textRef['bytes']); $textRef['pack'] = $pack['descriptor']['object']['key']; }
         $sqlRef = $sql; unset($sqlRef['bytes']); $sqlRef['pack'] = $pack['descriptor']['object']['key'];
-        $first = [['type' => 'file', 'rootId' => 'r0001', 'path' => 'a.txt', 'size' => 11, 'mode' => 0400], ['type' => 'part', 'content' => $textRef]];
-        $second = [['type' => 'end', 'sha256' => $text['sha256']], ['type' => 'directory', 'rootId' => 'r0001', 'path' => 'nested', 'mode' => 0750], ['type' => 'file', 'rootId' => 'r0001', 'path' => $variant === 'collision' ? 'A.txt' : 'nested/b.txt', 'size' => 11, 'mode' => 0640], ['type' => 'part', 'content' => $textRef], ['type' => 'end', 'sha256' => $text['sha256']], ['type' => 'symlink', 'rootId' => 'r0001', 'path' => 'shortcut', 'target' => $variant === 'missing' ? 'absent' : 'nested//']];
-        if ($variant === 'collision') {
+        $firstPath = $variant === 'unicode-collision' ? "\u{00e9}.txt" : 'a.txt';
+        $secondPath = ['collision' => 'A.txt', 'unicode-collision' => "e\u{0301}.txt", 'duplicate-path' => $firstPath][$variant] ?? 'nested/b.txt';
+        $first = [['type' => 'file', 'rootId' => 'r0001', 'path' => $firstPath, 'size' => 11, 'mode' => 0400], ['type' => 'part', 'content' => $textRef]];
+        $second = [['type' => 'end', 'sha256' => $text['sha256']], ['type' => 'directory', 'rootId' => 'r0001', 'path' => 'nested', 'mode' => 0750], ['type' => 'file', 'rootId' => 'r0001', 'path' => $secondPath, 'size' => 11, 'mode' => 0640], ['type' => 'part', 'content' => $textRef], ['type' => 'end', 'sha256' => $text['sha256']], ['type' => 'symlink', 'rootId' => 'r0001', 'path' => 'shortcut', 'target' => $variant === 'missing' ? 'absent' : 'nested//']];
+        if ($collision) {
             $other = $members[2];
             unset($other['bytes']);
             $second[3]['content'] = $other + ['pack' => $pack['descriptor']['object']['key']];
@@ -615,7 +636,7 @@ final class V4RestorerTest extends TestCase
             $this->manifest['counts']['files'] = 1; $this->manifest['counts']['fileBytes'] = 11;
             $this->manifest['counts']['directories'] = 0; $this->manifest['counts']['links'] = 0;
         }
-        if ($variant === 'collision') { $this->manifest['counts']['contents'] = 3; }
+        if ($collision) { $this->manifest['counts']['contents'] = 3; }
         if ($variant === 'zero') { $this->manifest['roots'][0]['mode'] = 0; }
         if ($variant === 'dense') { $this->manifest['counts']['files'] = 67; $this->manifest['counts']['fileBytes'] = 67 * 11; }
         if (strpos($variant, 'media') === 0) {
