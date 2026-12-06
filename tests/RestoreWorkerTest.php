@@ -74,7 +74,7 @@ PHP
     private static function diagnostic(\Throwable $failure): string
     {
         $method = new \ReflectionMethod(RestoreWorker::class, 'diagnostic');
-        $method->setAccessible(true);
+        if (\PHP_VERSION_ID < 80100) { $method->setAccessible(true); }
         return $method->invoke(null, $failure);
     }
 }

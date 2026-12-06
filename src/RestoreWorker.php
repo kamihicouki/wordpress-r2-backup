@@ -229,7 +229,8 @@ final class RestoreWorker
     private function mysqlFacts(array $inspector): array
     {
         $plan = $this->data['plan'];
-        $db = new \PDO('mysql:unix_socket=' . $this->data['connection']['socket'] . ';dbname=' . $plan['mysql']['database'] . ';charset=utf8mb4', $inspector['user'], $inspector['password'], [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION, \PDO::MYSQL_ATTR_LOCAL_INFILE => false]);
+        $localInfile = class_exists(\Pdo\Mysql::class) ? \Pdo\Mysql::ATTR_LOCAL_INFILE : \PDO::MYSQL_ATTR_LOCAL_INFILE;
+        $db = new \PDO('mysql:unix_socket=' . $this->data['connection']['socket'] . ';dbname=' . $plan['mysql']['database'] . ';charset=utf8mb4', $inspector['user'], $inspector['password'], [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION, $localInfile => false]);
         $tables = $db->query('SHOW TABLES')->fetchAll(\PDO::FETCH_COLUMN);
         $options = [];
         if (in_array($plan['tablePrefix'] . 'options', $tables, true)) {

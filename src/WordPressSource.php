@@ -449,7 +449,7 @@ final class WordPressSource
         $sql = 'SELECT ' . $select . ' FROM ' . self::identifier($table) . $where;
         $handle = null;
         if (property_exists($this->wpdb, 'dbh')) {
-            $property = new \ReflectionProperty($this->wpdb, 'dbh'); $property->setAccessible(true); $handle = $property->getValue($this->wpdb);
+            $property = new \ReflectionProperty($this->wpdb, 'dbh'); if (\PHP_VERSION_ID < 80100) { $property->setAccessible(true); } $handle = $property->getValue($this->wpdb);
         }
         if ($handle instanceof \mysqli) {
             $result = @mysqli_query($handle, $sql, MYSQLI_USE_RESULT);

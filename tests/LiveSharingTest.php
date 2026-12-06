@@ -124,13 +124,13 @@ function get_transient($key) { return false; }
 require AUTOLOAD;
 $_POST = []; $_GET = [];
 $settings = ['retentionDays' => 30, 'secretAccessKey' => 'must-not-render'];
-$render = new \ReflectionMethod(LiveAdminView::class, 'settings'); $render->setAccessible(true);
+$render = new \ReflectionMethod(LiveAdminView::class, 'settings'); if (\PHP_VERSION_ID < 80100) { $render->setAccessible(true); }
 ob_start(); $render->invoke(null, $settings, false); $default = ob_get_clean();
 $settings['sharing'] = ['enabled' => true, 'directory' => '/private-owner/a"&b'];
 ob_start(); $render->invoke(null, $settings, true); $busy = ob_get_clean();
-$render = new \ReflectionMethod(LiveAdminView::class, 'backup'); $render->setAccessible(true);
+$render = new \ReflectionMethod(LiveAdminView::class, 'backup'); if (\PHP_VERSION_ID < 80100) { $render->setAccessible(true); }
 ob_start(); $render->invoke(null, null, ['status' => 'complete', 'message' => 'complete', 'sharing' => ['newBytes' => 1234, 'newPacks' => 2, 'reusedBytes' => 5678, 'reusedPacks' => 3, 'repackedBytes' => 100, 'repackedPacks' => 1]], false); $backup = ob_get_clean();
-$parse = new \ReflectionMethod(LiveAdmin::class, 'sharingInput'); $parse->setAccessible(true);
+$parse = new \ReflectionMethod(LiveAdmin::class, 'sharingInput'); if (\PHP_VERSION_ID < 80100) { $parse->setAccessible(true); }
 $_POST = ['sharingDirectory' => '']; $disabled = $parse->invoke(null);
 $_POST = ['sharingEnabled' => '1', 'sharingDirectory' => '/private-owner/index']; $enabled = $parse->invoke(null);
 echo json_encode(compact('default', 'busy', 'backup', 'disabled', 'enabled'), JSON_THROW_ON_ERROR);

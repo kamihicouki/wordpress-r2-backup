@@ -151,7 +151,7 @@ final class SqliteDatabaseClientTest extends TestCase
         [$client, $file, $path, $records] = $this->foreignFixture(false);
         $client->importIntoEmpty('sqlite', $file, []);
         $client->verifyV4Database('sqlite', $records, $this->environment());
-        $property = new \ReflectionProperty($client, 'sqlite'); $property->setAccessible(true); $pdo = $property->getValue($client);
+        $property = new \ReflectionProperty($client, 'sqlite'); if (\PHP_VERSION_ID < 80100) { $property->setAccessible(true); } $pdo = $property->getValue($client);
         self::assertSame(1, (int) $pdo->query('PRAGMA foreign_keys')->fetchColumn());
         self::assertSame(1, (int) $pdo->query('SELECT COUNT(*) FROM wp_a_child')->fetchColumn());
         self::assertSame([], $pdo->query('PRAGMA foreign_key_check')->fetchAll(\PDO::FETCH_ASSOC));
@@ -189,9 +189,9 @@ final class SqliteDatabaseClientTest extends TestCase
     {
         [$client, $file] = $this->fixture(self::CREATE . ";\nINSERT INTO `wp_probe` (`id`,`text`,`payload`) VALUES (1,NULL,X'00');\n");
         $client->importIntoEmpty('sqlite', $file, []);
-        $driverProperty = new \ReflectionProperty($client, 'database'); $driverProperty->setAccessible(true);
-        $pdoProperty = new \ReflectionProperty($client, 'sqlite'); $pdoProperty->setAccessible(true);
-        $pinProperty = new \ReflectionProperty($client, 'pin'); $pinProperty->setAccessible(true);
+        $driverProperty = new \ReflectionProperty($client, 'database'); if (\PHP_VERSION_ID < 80100) { $driverProperty->setAccessible(true); }
+        $pdoProperty = new \ReflectionProperty($client, 'sqlite'); if (\PHP_VERSION_ID < 80100) { $pdoProperty->setAccessible(true); }
+        $pinProperty = new \ReflectionProperty($client, 'pin'); if (\PHP_VERSION_ID < 80100) { $pinProperty->setAccessible(true); }
         $driver = \WeakReference::create($driverProperty->getValue($client));
         $pdo = \WeakReference::create($pdoProperty->getValue($client));
         $pin = $pinProperty->getValue($client);
@@ -204,8 +204,8 @@ final class SqliteDatabaseClientTest extends TestCase
     public function testAReferencedConnectionKeepsThePinUntilARepeatedCloseCanReleaseIt(): void
     {
         [$client] = $this->fixture(self::CREATE . ";\n");
-        $pdoProperty = new \ReflectionProperty($client, 'sqlite'); $pdoProperty->setAccessible(true);
-        $pinProperty = new \ReflectionProperty($client, 'pin'); $pinProperty->setAccessible(true);
+        $pdoProperty = new \ReflectionProperty($client, 'sqlite'); if (\PHP_VERSION_ID < 80100) { $pdoProperty->setAccessible(true); }
+        $pinProperty = new \ReflectionProperty($client, 'pin'); if (\PHP_VERSION_ID < 80100) { $pinProperty->setAccessible(true); }
         $pdo = $pdoProperty->getValue($client); $weak = \WeakReference::create($pdo); $pin = $pinProperty->getValue($client);
         for ($attempt = 0; $attempt < 2; ++$attempt) {
             try { $client->close(); self::fail('The externally referenced connection must remain pinned.'); }
@@ -337,7 +337,7 @@ final class SqliteDatabaseClientTest extends TestCase
             foreach ($this->scan($client, $source) as $statement) {
                 $statements[] = $statement;
                 if (count($statements) === 1) {
-                    $property = new \ReflectionProperty($client, 'backslashEscapes'); $property->setAccessible(true); $property->setValue($client, false);
+                    $property = new \ReflectionProperty($client, 'backslashEscapes'); if (\PHP_VERSION_ID < 80100) { $property->setAccessible(true); } $property->setValue($client, false);
                 }
             }
             self::assertSame(["SET SESSION SQL_MODE='NO_BACKSLASH_ESCAPES'", "SELECT 'a\\'", 'SELECT 2'], $statements);
@@ -380,13 +380,13 @@ final class SqliteDatabaseClientTest extends TestCase
     private function scanner(bool $backslashEscapes = true, bool $ansiQuotes = false): SqliteDatabaseClient
     {
         $class = new \ReflectionClass(SqliteDatabaseClient::class); $client = $class->newInstanceWithoutConstructor();
-        foreach (['backslashEscapes' => $backslashEscapes, 'ansiQuotes' => $ansiQuotes] as $name => $value) { $property = $class->getProperty($name); $property->setAccessible(true); $property->setValue($client, $value); }
+        foreach (['backslashEscapes' => $backslashEscapes, 'ansiQuotes' => $ansiQuotes] as $name => $value) { $property = $class->getProperty($name); if (\PHP_VERSION_ID < 80100) { $property->setAccessible(true); } $property->setValue($client, $value); }
         return $client;
     }
 
     private function scan(SqliteDatabaseClient $client, $source): \Generator
     {
-        $method = new \ReflectionMethod($client, 'statements'); $method->setAccessible(true); return $method->invoke($client, $source);
+        $method = new \ReflectionMethod($client, 'statements'); if (\PHP_VERSION_ID < 80100) { $method->setAccessible(true); } return $method->invoke($client, $source);
     }
 
     private function tableRecord(string $name, string $create, array $columns, array $order, array $rows): array

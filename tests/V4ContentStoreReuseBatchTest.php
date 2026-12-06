@@ -118,7 +118,7 @@ final class V4ContentStoreReuseBatchTest extends TestCase
             $index->withLock(function () use ($index, $packs, $change): void {
                 $store = $this->store($index);
                 $store->accept($packs[0]['members'][0], 'code');
-                $pending = new \ReflectionProperty($store, 'pendingPacks'); $pending->setAccessible(true);
+                $pending = new \ReflectionProperty($store, 'pendingPacks'); if (\PHP_VERSION_ID < 80100) { $pending->setAccessible(true); }
                 $records = $pending->getValue($store); $key = $packs[0]['key'];
                 if ($change === 'root scope at a later member') { $records[$key]['rootScopeSha256'] = str_repeat('e', 64); }
                 else { $records[$key]['descriptor']['members'][0]['size'] += 1; }

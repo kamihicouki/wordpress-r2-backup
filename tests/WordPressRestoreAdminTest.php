@@ -52,7 +52,7 @@ function add_query_arg($a, $b = null, $c = null) { return '/link'; }
 function wp_nonce_field($a, $b, $c = true) {}
 function submit_button($t, $k = '', $n = '', $w = true) { echo '<button>' . $t . '</button>'; }
 require __AUTOLOAD__;
-$render = new \ReflectionMethod(\WordPressR2Backup\LiveAdminView::class, 'restore'); $render->setAccessible(true);
+$render = new \ReflectionMethod(\WordPressR2Backup\LiveAdminView::class, 'restore'); if (\PHP_VERSION_ID < 80100) { $render->setAccessible(true); }
 $capture = static function ($settings) use ($render) { ob_start(); $render->invoke(null, $settings); return ob_get_clean(); };
 echo json_encode(['none' => $capture(null), 'set' => $capture(['accountId' => 'x'])], JSON_UNESCAPED_UNICODE);
 }

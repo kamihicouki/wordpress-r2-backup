@@ -619,7 +619,7 @@ final class WordPressDatabase
         $handle = null;
         if (property_exists($this->wpdb, 'dbh')) {
             $property = new \ReflectionProperty($this->wpdb, 'dbh');
-            $property->setAccessible(true);
+            if (\PHP_VERSION_ID < 80100) { $property->setAccessible(true); }
             $handle = $property->getValue($this->wpdb);
         }
         if ($handle instanceof \mysqli) {

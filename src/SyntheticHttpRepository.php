@@ -611,7 +611,7 @@ final class SyntheticHttpRepository implements ObjectWriter, ObjectReader
             }
             return [$status, $body, $result === false];
         } finally {
-            curl_close($curl);
+            if (!($curl instanceof \CurlHandle)) { curl_close($curl); }
         }
     }
 

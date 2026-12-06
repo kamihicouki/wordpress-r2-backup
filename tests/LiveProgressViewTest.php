@@ -144,7 +144,7 @@ $policy = ['version' => 2, 'preset' => 'custom', 'paths' => ['cache/<demo>' => '
     'rows' => ['wp_demo' => ['email' => ['private-value' => 'exclude']]]];
 $snapshot = BackupHistory::settingsSnapshot(['policy' => $policy], 'online');
 $render = new \ReflectionMethod(LiveHistoryView::class, 'renderSettings');
-$render->setAccessible(true);
+if (\PHP_VERSION_ID < 80100) { $render->setAccessible(true); }
 foreach ([$policy, ['version' => 2], null] as $current) {
     ob_start();
     $render->invoke(null, ['settings' => $snapshot], 'running', $current);
@@ -187,7 +187,7 @@ function get_current_user_id() { return 1; }
 function get_transient($key) { return false; }
 require AUTOLOAD;
 $_POST = []; $_GET = [];
-$render = new \ReflectionMethod(LiveAdminView::class, 'backup'); $render->setAccessible(true);
+$render = new \ReflectionMethod(LiveAdminView::class, 'backup'); if (\PHP_VERSION_ID < 80100) { $render->setAccessible(true); }
 $input = json_decode(STATE, true);
 ob_start(); $render->invoke(null, SETTINGS, $input, BUSY); echo ob_get_clean();
 SCRIPT;
