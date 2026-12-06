@@ -118,9 +118,9 @@ final class LivePrivacyUiTest extends TestCase
     function submit_button($label, $type, $name, $wrap) { echo '<button type="submit">' . esc_html($label) . '</button>'; }
     require AUTOLOAD;
     $_GET = []; $_POST = ['publicContentOnly' => '1', 'ruleIntent' => 'add', 'ruleType' => 'option', 'optionName' => 'plugin_configuration', 'ruleAction' => 'include', 'secretAccessKey' => 'ignored'];
-    $parse = new \ReflectionMethod(LiveAdmin::class, 'privacyInput'); $parse->setAccessible(true); $input = $parse->invoke(null);
+    $parse = new \ReflectionMethod(LiveAdmin::class, 'privacyInput'); if (\PHP_VERSION_ID < 80100) { $parse->setAccessible(true); } $input = $parse->invoke(null);
     $policy = LiveSettings::applyPrivacyInput(LiveSettings::validatePolicy(['excludedOptions' => ['plugin_configuration'], 'excludedRows' => ['wp_posts' => ['ID' => ['fixture_secret_row']]]]), $input);
-    $render = new \ReflectionMethod(LiveAdminView::class, 'privacy'); $render->setAccessible(true);
+    $render = new \ReflectionMethod(LiveAdminView::class, 'privacy'); if (\PHP_VERSION_ID < 80100) { $render->setAccessible(true); }
     ob_start(); $render->invoke(null, ['policy' => $policy], false); $detail = ob_get_clean();
     $_GET = ['wrb_mode' => 'simple']; ob_start(); $render->invoke(null, ['policy' => $policy], true); $simple = ob_get_clean();
     echo json_encode(['input' => $input, 'policy' => $policy, 'detail' => $detail, 'simple' => $simple], JSON_THROW_ON_ERROR);

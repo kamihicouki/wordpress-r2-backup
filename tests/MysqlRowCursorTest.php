@@ -38,7 +38,7 @@ final class MysqlRowCursorTest extends TestCase
         $queries = ['SELECT * FROM kinds ORDER BY id',
             "SELECT 1, 1 AS dup, 2 AS dup, CAST(x AS BINARY) AS bin, SHA2(CONCAT_WS(0x00, IFNULL(HEX(l), 'N'), IFNULL(HEX(v), 'N')), 256) AS digest FROM kinds ORDER BY (id IS NOT NULL), CAST(id AS BINARY)",
             'SELECT id FROM kinds WHERE id > 99'];
-        $cursor = new \ReflectionMethod(MysqlRowCursor::class, 'cursorRows'); $cursor->setAccessible(true);
+        $cursor = new \ReflectionMethod(MysqlRowCursor::class, 'cursorRows'); if (\PHP_VERSION_ID < 80100) { $cursor->setAccessible(true); }
         foreach ($queries as $sql) {
             $streamed = iterator_to_array(MysqlRowCursor::rows($connection, $sql), false);
             $reference = iterator_to_array($cursor->invoke(null, $connection, $sql), false);
@@ -189,7 +189,7 @@ final class MysqlRowCursorTest extends TestCase
         $this->createKinds($connection);
         $this->exec($connection, 'CREATE TABLE many(id INT PRIMARY KEY)');
         $this->exec($connection, 'INSERT INTO many VALUES ' . implode(',', array_map(static fn (int $n): string => '(' . $n . ')', range(1, 2000))));
-        $cursor = new \ReflectionMethod(MysqlRowCursor::class, 'cursorRows'); $cursor->setAccessible(true);
+        $cursor = new \ReflectionMethod(MysqlRowCursor::class, 'cursorRows'); if (\PHP_VERSION_ID < 80100) { $cursor->setAccessible(true); }
         $reference = iterator_to_array($cursor->invoke(null, $connection, 'SELECT * FROM kinds ORDER BY id'), false);
         $process = proc_open([PHP_BINARY, __DIR__ . '/fixtures/mysql-row-cursor-fallback.php', self::socket($engine), $this->value($connection, 'SELECT DATABASE()'), (string) $report, $refusal],
             [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);

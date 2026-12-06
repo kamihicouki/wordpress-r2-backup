@@ -21,9 +21,9 @@ if ($start===null || count($objects)-$start<2) throw new RuntimeException('Fixtu
 $state=['id'=>$id,'snapshotId'=>$snapshot,'status'=>'uploading','completed'=>$start,'total'=>count($objects)+1]; $GLOBALS['fixtureState']=$state;
 $job=['version'=>4,'manifest'=>$capture['manifest'],'objects'=>$objects,'state'=>$state,'position'=>$start];
 $class=new ReflectionClass(LiveBackup::class); $backup=$class->newInstanceWithoutConstructor();
-foreach(['repository'=>$repo,'settings'=>$settings,'workspace'=>$workspace,'history'=>new BackupHistory($workspace)] as $name=>$value) { $p=$class->getProperty($name);$p->setAccessible(true);$p->setValue($backup,$value); }
-$digest=$class->getMethod('settingsDigest');$digest->setAccessible(true);$job['settingsDigest']=$digest->invoke($backup);
-$save=$class->getMethod('saveJob');$save->setAccessible(true);$save->invoke($backup,$directory,$job);$before=file_get_contents($directory.'/job.json');
+foreach(['repository'=>$repo,'settings'=>$settings,'workspace'=>$workspace,'history'=>new BackupHistory($workspace)] as $name=>$value) { $p=$class->getProperty($name);if (\PHP_VERSION_ID < 80100) { $p->setAccessible(true); }$p->setValue($backup,$value); }
+$digest=$class->getMethod('settingsDigest');if (\PHP_VERSION_ID < 80100) { $digest->setAccessible(true); }$job['settingsDigest']=$digest->invoke($backup);
+$save=$class->getMethod('saveJob');if (\PHP_VERSION_ID < 80100) { $save->setAccessible(true); }$save->invoke($backup,$directory,$job);$before=file_get_contents($directory.'/job.json');
 if (($argv[2]??'')==='benchmark') {
     $started=hrtime(true); $steps=0; $position=$start;
     while ($position<count($objects)) { $result=$backup->step();$position=$result['completed'];++$steps; }

@@ -37,8 +37,10 @@ final class MysqlSiteSetup
         if (!mkdir($newSiteRoot, 0700)) { throw new RuntimeException('Cannot create a new running site.'); }
         RunningSiteFiles::copyTree($sourceWordPressRoot, $newSiteRoot, '', true);
         $dsn = 'mysql:unix_socket=' . $socket . ';dbname=' . $runningSchema . ';charset=utf8mb4';
-        $writer = new PDO($dsn, $runner['user'], $runner['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::MYSQL_ATTR_LOCAL_INFILE => false]);
-        $reader = new PDO($dsn, $runner['user'], $runner['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::MYSQL_ATTR_LOCAL_INFILE => false, PDO::MYSQL_ATTR_USE_BUFFERED_QUERY => false]);
+        $localInfile = class_exists(\Pdo\Mysql::class) ? \Pdo\Mysql::ATTR_LOCAL_INFILE : PDO::MYSQL_ATTR_LOCAL_INFILE;
+        $bufferedQuery = class_exists(\Pdo\Mysql::class) ? \Pdo\Mysql::ATTR_USE_BUFFERED_QUERY : PDO::MYSQL_ATTR_USE_BUFFERED_QUERY;
+        $writer = new PDO($dsn, $runner['user'], $runner['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, $localInfile => false]);
+        $reader = new PDO($dsn, $runner['user'], $runner['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, $localInfile => false, $bufferedQuery => false]);
         $rewriter = new SiteUrlRewriter();
         $updated = 0;
         if (!$preserveUrls) {

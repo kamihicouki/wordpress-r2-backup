@@ -318,7 +318,7 @@ final class V4RestorerTest extends TestCase
         $map = \WordPressR2Backup\RecoveryMetadataMap::create($this->directory . '/fold-map', $backend);
         $map->put('fold:roots', ['path' => 'roots', 'unexpected' => true]);
         try {
-            $register = new \ReflectionMethod(V4Restorer::class, 'register'); $register->setAccessible(true);
+            $register = new \ReflectionMethod(V4Restorer::class, 'register'); if (\PHP_VERSION_ID < 80100) { $register->setAccessible(true); }
             $this->expectException(RuntimeException::class);
             $register->invoke($this->restorer(), 'roots/r0001/a.txt', ['type' => 'file'], $map);
         } finally { $map->close(); }
@@ -349,7 +349,7 @@ final class V4RestorerTest extends TestCase
         $reference = $member + ['pack' => 'synthetic-pack'];
         $map->put('member:synthetic-pack:' . $member['id'], $member);
         try {
-            $method = new \ReflectionMethod(V4Restorer::class, 'reference'); $method->setAccessible(true);
+            $method = new \ReflectionMethod(V4Restorer::class, 'reference'); if (\PHP_VERSION_ID < 80100) { $method->setAccessible(true); }
             self::assertSame($member, $method->invoke($this->restorer(), $reference, $map));
             self::assertSame(['id' => $member['id']], $map->get('reference:' . $member['id']));
         } finally { $map->close(); }
@@ -363,7 +363,7 @@ final class V4RestorerTest extends TestCase
         $reference = $member + ['pack' => 'synthetic-pack'];
         $map->put('member:synthetic-pack:' . $member['id'], array_replace($member, ['size' => 12]));
         try {
-            $method = new \ReflectionMethod(V4Restorer::class, 'content'); $method->setAccessible(true);
+            $method = new \ReflectionMethod(V4Restorer::class, 'content'); if (\PHP_VERSION_ID < 80100) { $method->setAccessible(true); }
             $this->expectException(RuntimeException::class);
             $this->expectExceptionMessage('V4 content reference differs from its pack member.');
             $method->invoke($this->restorer(), $reference, $map, $this->directory);

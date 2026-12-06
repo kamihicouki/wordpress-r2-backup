@@ -25,10 +25,10 @@ final class LiveBackupV4Test extends TestCase
             'wordpress' => ['siteUrl' => 'https://example.test/', 'policySha256' => hash('sha256', V4Format::json([])), 'policy' => [], 'evidence' => []]];
         $job = ['version' => 4, 'manifest' => $root, 'objects' => [['object' => $receipt, 'cipherFile' => $file]], 'state' => ['snapshotId' => $id], 'position' => 0];
         $class = new \ReflectionClass(LiveBackup::class); $backup = $class->newInstanceWithoutConstructor();
-        $settings = $class->getProperty('settings'); $settings->setAccessible(true); $settings->setValue($backup, ['accountId' => $scope['accountId'], 'bucket' => $scope['bucket'], 'unitId' => $scope['unitId'], 'recipients' => $recipients]);
-        $repository = $class->getProperty('repository'); $repository->setAccessible(true);
+        $settings = $class->getProperty('settings'); if (\PHP_VERSION_ID < 80100) { $settings->setAccessible(true); } $settings->setValue($backup, ['accountId' => $scope['accountId'], 'bucket' => $scope['bucket'], 'unitId' => $scope['unitId'], 'recipients' => $recipients]);
+        $repository = $class->getProperty('repository'); if (\PHP_VERSION_ID < 80100) { $repository->setAccessible(true); }
         $repository->setValue($backup, new \WordPressR2Backup\DirectR2Repository(['accountId' => $scope['accountId'], 'bucket' => $scope['bucket'], 'unitId' => $scope['unitId'], 'accessKeyId' => str_repeat('B', 32), 'secretAccessKey' => str_repeat('c', 64)]));
-        $validate = $class->getMethod('validateV4Job'); $validate->setAccessible(true); $validate->invoke($backup, $job, $dir);
+        $validate = $class->getMethod('validateV4Job'); if (\PHP_VERSION_ID < 80100) { $validate->setAccessible(true); } $validate->invoke($backup, $job, $dir);
         $bad = $job; $bad['objects'][0]['object']['key'] = V4Format::pageKey(str_repeat('f', 64));
         try { $validate->invoke($backup, $bad, $dir); self::fail('A page from another snapshot must fail.'); } catch (\RuntimeException $expected) { self::assertNotSame('', $expected->getMessage()); }
         $bad = $job; $bad['objects'][0]['cipherFile'] = __FILE__;

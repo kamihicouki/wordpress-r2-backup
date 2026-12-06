@@ -16,7 +16,7 @@ final class OnlineNamedLockProofTest extends TestCase
         mkdir(dirname($target),0700,true); copy($original,$target); chmod($target,0644);
         $dropin=$root.'/db.php'; symlink($target,$dropin); $core=$root.'/class-wpdb.php'; file_put_contents($core,'core');
         try {
-            $method=new \ReflectionMethod(WordPressDatabase::class,'trustedQueryMonitorDropIn'); $method->setAccessible(true);
+            $method=new \ReflectionMethod(WordPressDatabase::class,'trustedQueryMonitorDropIn'); if (\PHP_VERSION_ID < 80100) { $method->setAccessible(true); }
             $check=static function(string $sapi,bool $qmTests,bool $cache,string $classFile) use($method,$dropin,$plugins,$core): bool { return $method->invoke(null,$dropin,$plugins,$sapi,$qmTests,$cache,$classFile,$core); };
             self::assertTrue($check('cli',false,false,$core)); self::assertFalse($check('cgi-fcgi',false,false,$core));
             self::assertFalse($check('cli',true,false,$core)); self::assertFalse($check('cli',false,true,$core));

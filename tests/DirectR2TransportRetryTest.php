@@ -163,7 +163,7 @@ final class DirectR2TransportRetryTest extends TestCase
         $repository = $this->repository(function (int $n, string $method, callable $consume) use ($errno): void {
             if ($method === 'GET') { $consume('x'); throw new R2TransportException($errno); }
         });
-        $read = new \ReflectionMethod($repository, 'readObject'); $read->setAccessible(true);
+        $read = new \ReflectionMethod($repository, 'readObject'); if (\PHP_VERSION_ID < 80100) { $read->setAccessible(true); }
         set_error_handler(static function (): bool { return true; });
         try { $read->invoke($repository, $this->receipt['key'], $this->receipt, $output); self::fail('Expected failure.'); }
         catch (R2TransportException $error) { self::assertSame('local-write', $error->kind()); self::assertFalse($error->isTransient()); }
@@ -177,7 +177,7 @@ final class DirectR2TransportRetryTest extends TestCase
         foreach ([new R2TransportException(56), new \RuntimeException('local')] as $raised) {
             $this->calls = [];
             $repository = $this->repository(static function (int $n, string $method, callable $consume): void { $consume('x'); });
-            $request = new \ReflectionMethod($repository, 'request'); $request->setAccessible(true);
+            $request = new \ReflectionMethod($repository, 'request'); if (\PHP_VERSION_ID < 80100) { $request->setAccessible(true); }
             $consume = static function (string $chunk) use ($raised): int { throw $raised; };
             $failed = false;
             try { $request->invoke($repository, 'GET', $this->receipt['key'], [], null, 0, hash('sha256', ''), [], $consume, 100, [200], static function (): void {}); }
@@ -198,7 +198,7 @@ final class DirectR2TransportRetryTest extends TestCase
             if ($method === 'GET') { foreach (str_split($this->body, 64) as $chunk) { $consume($chunk); } return ['status' => 200, 'headers' => []]; }
             return null;
         });
-        $read = new \ReflectionMethod($repository, 'readObject'); $read->setAccessible(true);
+        $read = new \ReflectionMethod($repository, 'readObject'); if (\PHP_VERSION_ID < 80100) { $read->setAccessible(true); }
         set_error_handler(static function (): bool { return true; });
         try { $read->invoke($repository, $this->receipt['key'], $this->receipt, $output); self::fail('Expected failure.'); }
         catch (\RuntimeException $error) { self::assertSame('R2 request failed or exceeded its response limit.', $error->getMessage()); }
@@ -243,7 +243,7 @@ final class DirectR2TransportRetryTest extends TestCase
     public function testHttp500MustComeFromAConditionalCiphertextWrite(): void
     {
         $repository=$this->repository(static fn (): array => ['status'=>500,'headers'=>['retry-after'=>'60']]);
-        $send=new \ReflectionMethod($repository,'request'); $send->setAccessible(true);
+        $send=new \ReflectionMethod($repository,'request'); if (\PHP_VERSION_ID < 80100) { $send->setAccessible(true); }
         $stream=fopen('php://temp','w+b'); fwrite($stream,'x');
         try {
             foreach ([
@@ -315,7 +315,7 @@ final class DirectR2TransportRetryTest extends TestCase
         self::assertSame(['PUT'], $this->methods());
         $this->calls = [];
         $repository = $this->repository(static function (int $n, string $method): void { if ($method === 'DELETE') { throw new R2TransportException(56); } });
-        $delete = new \ReflectionMethod($repository, 'deleteKey'); $delete->setAccessible(true);
+        $delete = new \ReflectionMethod($repository, 'deleteKey'); if (\PHP_VERSION_ID < 80100) { $delete->setAccessible(true); }
         try { $delete->invoke($repository, $this->receipt['key']); self::fail('Expected failure.'); }
         catch (R2TransportException $error) { self::assertSame(56, $error->errno()); }
         self::assertSame(['DELETE'], $this->methods());
@@ -332,7 +332,7 @@ final class DirectR2TransportRetryTest extends TestCase
             if ($n === 1) { $consume(substr($listing, 0, 20)); throw new R2TransportException(18); }
             $consume($listing); return ['status' => 200, 'headers' => []];
         });
-        $ids = new \ReflectionMethod($repository, 'snapshotIds'); $ids->setAccessible(true);
+        $ids = new \ReflectionMethod($repository, 'snapshotIds'); if (\PHP_VERSION_ID < 80100) { $ids->setAccessible(true); }
         self::assertSame([$id], $ids->invoke($repository));
         self::assertSame(2, count($this->calls));
         $this->calls = [];
@@ -340,7 +340,7 @@ final class DirectR2TransportRetryTest extends TestCase
             if ($n === 1) { $consume(substr($record, 0, 9)); throw new R2TransportException(52); }
             $consume($record); return ['status' => 200, 'headers' => []];
         });
-        $optional = new \ReflectionMethod($repository, 'optionalText'); $optional->setAccessible(true);
+        $optional = new \ReflectionMethod($repository, 'optionalText'); if (\PHP_VERSION_ID < 80100) { $optional->setAccessible(true); }
         self::assertSame($record, $optional->invoke($repository, 'commits/' . $id . '.json'));
     }
 
@@ -377,7 +377,7 @@ final class DirectR2TransportRetryTest extends TestCase
         file_put_contents($server, '<?php $c=stream_context_create(["ssl"=>["local_cert"=>' . var_export($this->directory . '/cert.pem', true) . ',"local_pk"=>' . var_export($this->directory . '/key.pem', true) . ',"allow_self_signed"=>true,"verify_peer"=>false]]);$s=stream_socket_server("ssl://127.0.0.1:' . $port . '",$a,$b,STREAM_SERVER_BIND|STREAM_SERVER_LISTEN,$c);while(true){$k=@stream_socket_accept($s,30);if($k===false){continue;}$l=(string)fgets($k);while(($h=fgets($k))!==false&&trim($h)!==""){}if(strpos($l,"/truncate")!==false){fwrite($k,"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n0123456789");}elseif(strpos($l,"/ok")!==false){fwrite($k,"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");}fclose($k);}');
         $process = proc_open([PHP_BINARY, $server], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
         $client = $this->directory . '/client.php';
-        file_put_contents($client, '<?php require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . ';$r=new WordPressR2Backup\DirectR2Repository(' . var_export($this->connection, true) . ');$m=new ReflectionMethod($r,"curl");$m->setAccessible(true);$c=$argv[2]==="reject"?static function(string $b):int{return 0;}:static function(string $b):int{return strlen($b);};try{$o=$m->invoke($r,["method"=>"GET","url"=>$argv[1],"headers"=>["x"=>"y"],"body"=>null,"bodyBytes"=>0],$c);echo "status=",$o["status"];}catch(WordPressR2Backup\R2TransportException $e){echo "errno=",$e->errno();}catch(Throwable $e){echo "other";}');
+        file_put_contents($client, '<?php require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . ';$r=new WordPressR2Backup\DirectR2Repository(' . var_export($this->connection, true) . ');$m=new ReflectionMethod($r,"curl");if (\PHP_VERSION_ID < 80100) { $m->setAccessible(true); }$c=$argv[2]==="reject"?static function(string $b):int{return 0;}:static function(string $b):int{return strlen($b);};try{$o=$m->invoke($r,["method"=>"GET","url"=>$argv[1],"headers"=>["x"=>"y"],"body"=>null,"bodyBytes"=>0],$c);echo "status=",$o["status"];}catch(WordPressR2Backup\R2TransportException $e){echo "errno=",$e->errno();}catch(Throwable $e){echo "other";}');
         $run = function (string $url, string $mode, bool $trusted) use ($client): string {
             $command = array_merge([PHP_BINARY], $trusted ? ['-d', 'curl.cainfo=' . $this->directory . '/cert.pem', '-d', 'openssl.cafile=' . $this->directory . '/cert.pem'] : ['-d', 'curl.cainfo=', '-d', 'openssl.cafile='], [$client, $url, $mode]);
             $child = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $childPipes);

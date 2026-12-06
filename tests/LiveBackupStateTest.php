@@ -30,8 +30,8 @@ final class LiveBackupStateTest extends TestCase
         $marker = '<?php $upgrading = ' . time() . '; /* wrb-' . $token . ' */'; Fixture::write($directory, '.maintenance', $marker);
         $stat = lstat($path); $owner = ['dev' => $stat['dev'], 'ino' => $stat['ino'], 'token' => $token, 'sha256' => hash('sha256', $marker)];
         $class = new \ReflectionClass(LiveBackup::class); $backup = $class->newInstanceWithoutConstructor();
-        $refresh = $class->getMethod('refreshMaintenance'); $refresh->setAccessible(true);
-        $owns = $class->getMethod('ownsMaintenance'); $owns->setAccessible(true);
+        $refresh = $class->getMethod('refreshMaintenance'); if (\PHP_VERSION_ID < 80100) { $refresh->setAccessible(true); }
+        $owns = $class->getMethod('ownsMaintenance'); if (\PHP_VERSION_ID < 80100) { $owns->setAccessible(true); }
         $arguments = [$path, $owner, &$marker]; $refresh->invokeArgs($backup, $arguments);
         clearstatcache(true, $path);
         self::assertSame($stat['ino'], lstat($path)['ino']);
@@ -49,7 +49,7 @@ final class LiveBackupStateTest extends TestCase
         $stat = lstat($path); $owner = ['dev' => $stat['dev'], 'ino' => $stat['ino'], 'token' => $token];
         $class = new \ReflectionClass(LiveBackup::class); $backup = $class->newInstanceWithoutConstructor();
         foreach (['refreshMaintenance', 'assertFreshMaintenance'] as $method) {
-            $function = $class->getMethod($method); $function->setAccessible(true);
+            $function = $class->getMethod($method); if (\PHP_VERSION_ID < 80100) { $function->setAccessible(true); }
             $arguments = [$path, $owner, &$marker];
             $failure = null;
             try { $function->invokeArgs($backup, $arguments); } catch (\RuntimeException $expected) { $failure = $expected; }
@@ -66,15 +66,15 @@ final class LiveBackupStateTest extends TestCase
         $stat = lstat($path); $owner = ['dev' => $stat['dev'], 'ino' => $stat['ino'], 'token' => $token];
         file_put_contents($path, '<?php $upgrading = ' . (time() - 1) . '; /* wrb-' . $token . ' */');
         $class = new \ReflectionClass(LiveBackup::class); $backup = $class->newInstanceWithoutConstructor();
-        $refresh = $class->getMethod('refreshMaintenance'); $refresh->setAccessible(true); $arguments = [$path, $owner, &$marker];
+        $refresh = $class->getMethod('refreshMaintenance'); if (\PHP_VERSION_ID < 80100) { $refresh->setAccessible(true); } $arguments = [$path, $owner, &$marker];
         $this->expectException(\RuntimeException::class); $refresh->invokeArgs($backup, $arguments);
     }
 
     public function testCaptureGuardRejectsIncompleteOrChangedJobsButAllowsLegacyJobs(): void
     {
         $directory = Fixture::temp(); $class = new \ReflectionClass(LiveBackup::class); $backup = $class->newInstanceWithoutConstructor();
-        $write = $class->getMethod('writeCaptureGuard'); $write->setAccessible(true);
-        $check = $class->getMethod('assertCaptureGuard'); $check->setAccessible(true);
+        $write = $class->getMethod('writeCaptureGuard'); if (\PHP_VERSION_ID < 80100) { $write->setAccessible(true); }
+        $check = $class->getMethod('assertCaptureGuard'); if (\PHP_VERSION_ID < 80100) { $check->setAccessible(true); }
         $legacy = ['id'=>str_repeat('1',64),'snapshotId'=>str_repeat('2',64)];
         $check->invoke($backup, $directory, $legacy, $legacy); // Existing in-flight jobs remain resumable.
         $state = $legacy + ['captureGuard'=>str_repeat('3',32)];
@@ -93,7 +93,7 @@ final class LiveBackupStateTest extends TestCase
         $directory = Fixture::temp(); $path = $directory . '/.maintenance'; $marker = '<?php $upgrading = 1;';
         Fixture::write($directory, '.maintenance', $marker); $stat = lstat($path);
         $class = new \ReflectionClass(LiveBackup::class); $backup = $class->newInstanceWithoutConstructor();
-        $owns = $class->getMethod('ownsMaintenance'); $owns->setAccessible(true);
+        $owns = $class->getMethod('ownsMaintenance'); if (\PHP_VERSION_ID < 80100) { $owns->setAccessible(true); }
         $owner = ['dev' => $stat['dev'], 'ino' => $stat['ino'], 'sha256' => hash('sha256', $marker)];
         self::assertTrue($owns->invoke($backup, $path, $owner));
         file_put_contents($path, '<?php $upgrading = 2;');
@@ -103,8 +103,8 @@ final class LiveBackupStateTest extends TestCase
     public function testOnlineCaptureGuardCannotBeDowngradedToLegacyOrMaintenance(): void
     {
         $directory = Fixture::temp(); $class = new \ReflectionClass(LiveBackup::class); $backup = $class->newInstanceWithoutConstructor();
-        $write = $class->getMethod('writeCaptureGuard'); $write->setAccessible(true);
-        $check = $class->getMethod('assertCaptureGuard'); $check->setAccessible(true);
+        $write = $class->getMethod('writeCaptureGuard'); if (\PHP_VERSION_ID < 80100) { $write->setAccessible(true); }
+        $check = $class->getMethod('assertCaptureGuard'); if (\PHP_VERSION_ID < 80100) { $check->setAccessible(true); }
         $online = ['id'=>str_repeat('1',64), 'snapshotId'=>str_repeat('2',64), 'captureGuard'=>str_repeat('3',32), 'consistencyMode'=>'online', 'settingsDigest'=>str_repeat('4',64), 'sharingDigest'=>str_repeat('5',64)];
         $write->invoke($backup, $directory, $online); $check->invoke($backup, $directory, $online, $online);
         foreach ([[$online, array_diff_key($online, ['consistencyMode'=>true])], [array_diff_key($online, ['consistencyMode'=>true]), $online],
@@ -118,8 +118,8 @@ final class LiveBackupStateTest extends TestCase
     public function testNewMaintenanceGuardBindsSettingsWhileLegacyGuardRemainsReadable(): void
     {
         $directory=Fixture::temp(); $class=new \ReflectionClass(LiveBackup::class); $backup=$class->newInstanceWithoutConstructor();
-        $write=$class->getMethod('writeCaptureGuard'); $write->setAccessible(true);
-        $check=$class->getMethod('assertCaptureGuard'); $check->setAccessible(true);
+        $write=$class->getMethod('writeCaptureGuard'); if (\PHP_VERSION_ID < 80100) { $write->setAccessible(true); }
+        $check=$class->getMethod('assertCaptureGuard'); if (\PHP_VERSION_ID < 80100) { $check->setAccessible(true); }
         $state=['id'=>str_repeat('1',64),'snapshotId'=>str_repeat('2',64),'captureGuard'=>str_repeat('3',32),
             'consistencyMode'=>'maintenance','settingsDigest'=>str_repeat('4',64),'sharingDigest'=>str_repeat('5',64)];
         $write->invoke($backup,$directory,$state); $check->invoke($backup,$directory,$state,$state);
