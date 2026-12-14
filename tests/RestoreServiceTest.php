@@ -621,7 +621,7 @@ final class RestoreServiceTest extends TestCase
 
     private function base(RestoreService $service): string
     {
-        $property = new \ReflectionProperty($service, 'base'); $property->setAccessible(true);
+        $property = new \ReflectionProperty($service, 'base'); if (\PHP_VERSION_ID < 80100) { $property->setAccessible(true); }
         return $property->getValue($service);
     }
 

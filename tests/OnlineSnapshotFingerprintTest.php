@@ -11,9 +11,9 @@ final class OnlineSnapshotFingerprintTest extends TestCase
     private function fingerprint(string $definition, string $sqlMode = ''): string
     {
         $source = new WordPressDatabase(new \stdClass(), new PrivacyPolicy(['version' => 2, 'preset' => 'full']));
-        $environment = new \ReflectionProperty($source, 'environment'); $environment->setAccessible(true);
+        $environment = new \ReflectionProperty($source, 'environment'); if (\PHP_VERSION_ID < 80100) { $environment->setAccessible(true); }
         $environment->setValue($source, ['sqlMode' => $sqlMode]);
-        $method = new \ReflectionMethod($source, 'snapshotFingerprint'); $method->setAccessible(true);
+        $method = new \ReflectionMethod($source, 'snapshotFingerprint'); if (\PHP_VERSION_ID < 80100) { $method->setAccessible(true); }
         return $method->invoke($source, [['name' => 'example', 'create' => $definition, 'columns' => [], 'order' => [], 'foreignKeys' => []]]);
     }
 

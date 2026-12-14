@@ -284,7 +284,7 @@ final class SourceSwitchTest extends TestCase
                 CURLOPT_HTTPHEADER => $headers, CURLOPT_RETURNTRANSFER => true, CURLOPT_PROXY => '', CURLOPT_TIMEOUT => 5, CURLOPT_FOLLOWLOCATION => false]);
             $response = curl_exec($curl); $status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
             return [$status, json_decode($response, true, 16, JSON_THROW_ON_ERROR)];
-        } finally { curl_close($curl); }
+        } finally { if (!($curl instanceof \CurlHandle)) { curl_close($curl); } }
     }
 
     private function setupCapture(): array

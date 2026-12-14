@@ -131,7 +131,7 @@ final class ArchiveRestorerTest extends TestCase
         [$keys, $reader, $age] = $this->fixture();
         $restorer = new ArchiveRestorer($age, $reader);
         $method = new \ReflectionMethod(ArchiveRestorer::class, 'assertMemoryBudget');
-        $method->setAccessible(true);
+        if (\PHP_VERSION_ID < 80100) { $method->setAccessible(true); }
         $archives = array_fill(0, 46, ['fileCount' => 4999, 'directoryCount' => 1]);
         $original = ini_get('memory_limit');
         try {

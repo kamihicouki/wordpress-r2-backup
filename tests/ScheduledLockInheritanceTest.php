@@ -18,10 +18,10 @@ final class ScheduledLockInheritanceTest extends TestCase
 require AUTOLOAD;
 WordPressR2Backup\BackupScheduler::withScheduleLock(__DIR__, static function (): void {
     $open = new ReflectionMethod(WordPressR2Backup\LiveRunner::class, 'runnerLock');
-    $open->setAccessible(true);
+    if (\PHP_VERSION_ID < 80100) { $open->setAccessible(true); }
     $lock = $open->invoke(null, __DIR__, false);
     $detach = new ReflectionMethod(WordPressR2Backup\LiveRunner::class, 'detach');
-    $detach->setAccessible(true);
+    if (\PHP_VERSION_ID < 80100) { $detach->setAccessible(true); }
     $detach->invoke(null, CHILD, __DIR__ . '/ticket', getenv(), __DIR__ . '/child.log');
     $deadline = microtime(true) + 10;
     while (!is_file(__DIR__ . '/stop') && microtime(true) < $deadline) { usleep(10000); }

@@ -40,8 +40,8 @@ $repository = new DirectR2Repository($connection, $transport, null, static funct
 $scope = $repository->storageScope() + ['keySetId' => Manifest::keySetId($recipients), 'encoding' => V4Format::ENCODING];
 $index = V4ContentIndex::openOrCreate(Fixture::temp(), $scope, $repository);
 $class = new ReflectionClass(LiveBackup::class); $backup = $class->newInstanceWithoutConstructor();
-foreach (['repository' => $repository, 'settings' => $settings, 'workspace' => $workspace, 'history' => new BackupHistory($workspace)] as $name => $value) { $property = $class->getProperty($name); $property->setAccessible(true); $property->setValue($backup, $value); }
-$method = static function (string $name) use ($class): ReflectionMethod { $method = $class->getMethod($name); $method->setAccessible(true); return $method; };
+foreach (['repository' => $repository, 'settings' => $settings, 'workspace' => $workspace, 'history' => new BackupHistory($workspace)] as $name => $value) { $property = $class->getProperty($name); if (\PHP_VERSION_ID < 80100) { $property->setAccessible(true); } $property->setValue($backup, $value); }
+$method = static function (string $name) use ($class): ReflectionMethod { $method = $class->getMethod($name); if (\PHP_VERSION_ID < 80100) { $method->setAccessible(true); } return $method; };
 $stepV4 = $method('stepV4'); $saveJob = $method('saveJob'); $readJob = $method('readJob');
 $pathOf = static fn (string $key): string => '/backup-test/wordpress-r2/' . $connection['unitId'] . '/' . $key;
 

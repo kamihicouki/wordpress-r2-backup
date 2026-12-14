@@ -324,7 +324,7 @@ final class R2Reader implements ObjectReader
             $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
             if (!in_array($status, [200, 404], true)) { throw new RuntimeException('Local R2 request was rejected.'); }
             return $status;
-        } finally { curl_close($curl); }
+        } finally { if (!($curl instanceof \CurlHandle)) { curl_close($curl); } }
     }
 
     private static function decode(string $body): array

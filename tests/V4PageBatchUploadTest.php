@@ -74,8 +74,8 @@ final class V4PageBatchUploadTest extends TestCase
         $connection=['accountId'=>str_repeat('a',32),'bucket'=>'backup-test','accessKeyId'=>str_repeat('b',32),'secretAccessKey'=>str_repeat('c',64),'unitId'=>str_repeat('d',64)];
         $repo=new DirectR2Repository($connection,$transport,null,static function(int $seconds): void {});
         $reflection=new \ReflectionClass(LiveBackup::class); $backup=$reflection->newInstanceWithoutConstructor();
-        $property=$reflection->getProperty('repository'); $property->setAccessible(true); $property->setValue($backup,$repo);
-        $method=$reflection->getMethod('uploadPageBatch');$method->setAccessible(true);$objects=[];
+        $property=$reflection->getProperty('repository'); if (\PHP_VERSION_ID < 80100) { $property->setAccessible(true); } $property->setValue($backup,$repo);
+        $method=$reflection->getMethod('uploadPageBatch');if (\PHP_VERSION_ID < 80100) { $method->setAccessible(true); }$objects=[];
         for($i=0;$i<20;++$i) { $bytes='synthetic-page-'.$i; $file=$directory.'/page-'.$i; file_put_contents($file,$bytes);chmod($file,0600);
             $objects[]=['object'=>['key'=>'pages/'.str_repeat('e',64).'/'.hash('sha256',(string)$i).'.age','bytes'=>strlen($bytes),'sha256'=>hash('sha256',$bytes)],'cipherFile'=>$file]; }
         return [$method,$backup,$transport,$directory,$objects];

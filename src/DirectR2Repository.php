@@ -827,7 +827,7 @@ final class DirectR2Repository implements ObjectReader, ObjectWriter
             }
         } finally {
             foreach ($active as $entry) { curl_multi_remove_handle($multi, $entry['handle']); self::releaseHandle($entry['handle']); }
-            foreach ($handles as $handle) { curl_close($handle); }
+            foreach ($handles as $handle) { if (!($handle instanceof \CurlHandle)) { curl_close($handle); } }
             curl_multi_close($multi);
         }
         if (count($results) !== count($specs)) { throw new RuntimeException('R2 transport failed.'); }

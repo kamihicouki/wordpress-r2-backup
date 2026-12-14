@@ -10,7 +10,7 @@ final class LiveQueuedTicketTest extends TestCase
     public function testV2TicketBindsModeAndSettingsWhileV1OnlyResumesUnboundLegacyJob(): void
     {
         $class=new \ReflectionClass(LiveBackup::class); $backup=$class->newInstanceWithoutConstructor();
-        $verify=$class->getMethod('assertQueuedTicket'); $verify->setAccessible(true);
+        $verify=$class->getMethod('assertQueuedTicket'); if (\PHP_VERSION_ID < 80100) { $verify->setAccessible(true); }
         $state=['status'=>'queued','consistencyMode'=>'maintenance','settingsDigest'=>str_repeat('a',64),'sharingDigest'=>str_repeat('b',64)];
         $ticket=['version'=>2,'action'=>'start','mode'=>'maintenance','settingsDigest'=>$state['settingsDigest'],'sharingDigest'=>$state['sharingDigest']];
         $verify->invoke($backup,$state,$ticket); self::assertTrue(true);

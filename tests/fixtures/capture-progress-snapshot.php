@@ -8,8 +8,8 @@ namespace {
     $GLOBALS['fakeClock']=\time();$GLOBALS['tickEachRead']=false;
     $private=Fixture::temp();$maintenance=$private.'/.maintenance';$token=str_repeat('a',32);$marker='<?php $upgrading = '.$GLOBALS['fakeClock'].'; /* wrb-'.$token.' */';
     file_put_contents($maintenance,$marker);$st=lstat($maintenance);$owner=['dev'=>$st['dev'],'ino'=>$st['ino'],'token'=>$token];
-    $class=new ReflectionClass(LiveBackup::class);$backup=$class->newInstanceWithoutConstructor();$property=$class->getProperty('workspace');$property->setAccessible(true);$property->setValue($backup,$private);
-    $record=$class->getMethod('recordCaptureProgress');$record->setAccessible(true);$snapshot=[];$last=0;$id=str_repeat('b',64);
+    $class=new ReflectionClass(LiveBackup::class);$backup=$class->newInstanceWithoutConstructor();$property=$class->getProperty('workspace');if (\PHP_VERSION_ID < 80100) { $property->setAccessible(true); }$property->setValue($backup,$private);
+    $record=$class->getMethod('recordCaptureProgress');if (\PHP_VERSION_ID < 80100) { $record->setAccessible(true); }$snapshot=[];$last=0;$id=str_repeat('b',64);
     $send=static function(array $update) use($record,$backup,&$snapshot,$id,$maintenance,$owner,&$marker,&$last): void { $args=[&$snapshot,$update,$id,$maintenance,$owner,&$marker,&$last];$record->invokeArgs($backup,$args); };
     $send(['phase'=>'capture','files'=>1,'fileBytes'=>100,'path'=>'never persist']);$first=file_get_contents($private.'/progress.json');
     $GLOBALS['fakeClock']+=1;$send(['phase'=>'capture','fileBytes'=>12]);
@@ -29,7 +29,7 @@ namespace {
     if(!$error)throw new RuntimeException('Write failure was ignored');
     $root=Fixture::temp();Fixture::write($root,'file.bin','synthetic');$source=new SourceRoots($root);$entry=iterator_to_array($source->entries(),false)[0];
     $capture=new V4Capture($source,new V4DatabaseWpdbFake(),new PrivacyPolicy(['version'=>2,'preset'=>'full']),Fixture::temp());
-    $read=(new ReflectionClass($capture))->getMethod('readFile');$read->setAccessible(true);$events=[];$GLOBALS['tickEachRead']=true;
+    $read=(new ReflectionClass($capture))->getMethod('readFile');if (\PHP_VERSION_ID < 80100) { $read->setAccessible(true); }$events=[];$GLOBALS['tickEachRead']=true;
     $read->invoke($capture,$entry,null,static function(array $event) use(&$events): void {$events[]=$event;},'scan');
     if(!$events||!array_key_exists('fileBytes',$events[0])||array_key_exists('currentFileBytes',$events[0])||isset($events[0]['path']))throw new RuntimeException('Existing per-file callback changed');
     echo "ok\n";Fixture::cleanup();

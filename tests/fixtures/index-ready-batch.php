@@ -62,8 +62,8 @@ namespace {
     try {
         // Ready packs are recorded with a synthetic repository, then the same index is opened over the real repository.
         [$index, $synthetic, $keys, $candidate] = V4ContentIndexReadyBatchTest::readyIndex(5, ReadyBatchManyRepository::class, true);
-        $directory = (new ReflectionProperty($index, 'directory')); $directory->setAccessible(true); $indexDirectory = $directory->getValue($index);
-        $scopeProperty = new ReflectionProperty($index, 'scope'); $scopeProperty->setAccessible(true); $scope = $scopeProperty->getValue($index);
+        $directory = (new ReflectionProperty($index, 'directory')); if (\PHP_VERSION_ID < 80100) { $directory->setAccessible(true); } $indexDirectory = $directory->getValue($index);
+        $scopeProperty = new ReflectionProperty($index, 'scope'); if (\PHP_VERSION_ID < 80100) { $scopeProperty->setAccessible(true); } $scope = $scopeProperty->getValue($index);
         $GLOBALS['b'] = ['parallel' => 0, 'requests' => [], 'now' => 1800000000, 'scenario' => $scenario, 'bodies' => []];
         foreach ($synthetic->files as $key => $file) { $GLOBALS['b']['bodies'][$key] = file_get_contents($file); }
         $GLOBALS['b']['tlsKey'] = $keys[1]; $GLOBALS['b']['corruptKey'] = $keys[2];

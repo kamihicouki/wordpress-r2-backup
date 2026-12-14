@@ -30,7 +30,7 @@ final class RestoreR2ProfileTest extends TestCase
     {
         $reflection = new \ReflectionClass(RestoreService::class);
         $service = $reflection->newInstanceWithoutConstructor();
-        $method = $reflection->getMethod('secretMac'); $method->setAccessible(true);
+        $method = $reflection->getMethod('secretMac'); if (\PHP_VERSION_ID < 80100) { $method->setAccessible(true); }
         $plan = ['database' => 'sqlite', 'adminLogin' => null];
         $before = $method->invoke($service, $plan, ['identity' => 'key', 'r2Connection' => 'first', 'adminPassword' => 'password'], 'binding-key');
         $after = $method->invoke($service, $plan, ['identity' => 'key', 'r2Connection' => 'second', 'adminPassword' => 'password'], 'binding-key');

@@ -46,7 +46,7 @@ final class V4FormatTest extends TestCase
         $actualFields = array_keys($online['wordpress']); sort($actualFields);
         self::assertNotSame($oldFields, $actualFields);
         $restorer = (new \ReflectionClass(\WordPressR2Backup\V4Restorer::class))->newInstanceWithoutConstructor();
-        $summaryMethod = new \ReflectionMethod($restorer, 'summary'); $summaryMethod->setAccessible(true);
+        $summaryMethod = new \ReflectionMethod($restorer, 'summary'); if (\PHP_VERSION_ID < 80100) { $summaryMethod->setAccessible(true); }
         $summary = $summaryMethod->invoke($restorer, $online, false);
         self::assertSame('online', $summary['capture']['consistencyMode']);
         self::assertFalse($summary['capture']['samePointInTimeGuaranteed']);

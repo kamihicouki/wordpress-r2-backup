@@ -70,7 +70,7 @@ final class IsolatedObjectServer
                 $curl = curl_init($endpoint . '/health');
                 curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_PROXY => '', CURLOPT_TIMEOUT_MS => 200, CURLOPT_CONNECTTIMEOUT_MS => 200, CURLOPT_FOLLOWLOCATION => false]);
                 $response = curl_exec($curl);
-                curl_close($curl);
+                if (!($curl instanceof \CurlHandle)) { curl_close($curl); }
                 if (is_string($response) && json_decode($response, true) === ['serverId' => $serverId]) { return $self; }
                 usleep(25000);
             } while (microtime(true) < $deadline);
@@ -113,7 +113,7 @@ final class IsolatedObjectServer
                 if (!proc_get_status($peer->process)['running']) { throw new RuntimeException('Peer worker stopped.'); }
                 $curl = curl_init('http://' . $address . '/health');
                 curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_PROXY => '', CURLOPT_TIMEOUT_MS => 200, CURLOPT_CONNECTTIMEOUT_MS => 200]);
-                $response = curl_exec($curl); curl_close($curl);
+                $response = curl_exec($curl); if (!($curl instanceof \CurlHandle)) { curl_close($curl); }
                 if (is_string($response) && json_decode($response, true) === ['serverId' => $config['serverId']]) { return $peer; }
                 usleep(25000);
             } while (microtime(true) < $deadline);

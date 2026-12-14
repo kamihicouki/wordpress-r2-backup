@@ -46,7 +46,7 @@ final class WordPressExcludedForeignKeyTest extends TestCase
         $source = new WordPressSource(Fixture::temp(), new ExcludedForeignKeyWpdbFixture($definitions), new PrivacyPolicy(['tables' => $actions]), Fixture::temp());
         $tables = [];
         foreach ($definitions as $name => $definition) { $tables[] = ['name' => $name, 'create' => $definition]; }
-        $assert = new \ReflectionMethod(WordPressSource::class, 'assertSupportedDatabase'); $assert->setAccessible(true);
+        $assert = new \ReflectionMethod(WordPressSource::class, 'assertSupportedDatabase'); if (\PHP_VERSION_ID < 80100) { $assert->setAccessible(true); }
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Database foreign keys require a supported privacy relationship rule.');
         $assert->invoke($source, $tables);

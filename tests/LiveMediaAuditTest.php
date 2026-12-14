@@ -100,7 +100,7 @@ PHP);
         $result = $this->runScript(<<<'PHP'
 function esc_html($value){return htmlspecialchars((string)$value,ENT_QUOTES,'UTF-8');}
 $GLOBALS['cache']['wrb_media_audit_1']=['runId'=>['private-fixture-path']];
-$method=new \ReflectionMethod(LiveAdminView::class,'mediaAudit');$method->setAccessible(true);
+$method=new \ReflectionMethod(LiveAdminView::class,'mediaAudit');if (\PHP_VERSION_ID < 80100) { $method->setAccessible(true); }
 ob_start();$method->invoke(null,false);$html=ob_get_clean();
 echo json_encode(['html'=>$html]);
 PHP);

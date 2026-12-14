@@ -140,7 +140,7 @@ final class CaptureMeasurementTest extends TestCase
 
     public function testMalformedOrMissingRecordsStartFromZeroWithoutFailing(): void
     {
-        $method = new \ReflectionMethod(LiveBackup::class, 'withTransferMeasurement'); $method->setAccessible(true);
+        $method = new \ReflectionMethod(LiveBackup::class, 'withTransferMeasurement'); if (\PHP_VERSION_ID < 80100) { $method->setAccessible(true); }
         $add = ['ms' => 5, 'steps' => 1, 'objects' => 2, 'bytes' => 30];
         foreach ([[], ['measurements' => 'not a record'], ['measurements' => ['transfer' => 'bad']], ['measurements' => ['transfer' => ['pages' => 7]]]] as $state) {
             $updated = $method->invoke(null, $state + ['status' => 'uploading'], 'pages', $add);

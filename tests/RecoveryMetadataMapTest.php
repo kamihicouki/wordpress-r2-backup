@@ -235,7 +235,7 @@ final class RecoveryMetadataMapTest extends TestCase
         $map = $this->map('sqlite');
         $map->put('a', ['x' => 1]);
         $map->seal();
-        $database = (new \ReflectionProperty($map, 'db')); $database->setAccessible(true);
+        $database = (new \ReflectionProperty($map, 'db')); if (\PHP_VERSION_ID < 80100) { $database->setAccessible(true); }
         $db = $database->getValue($map);
         self::assertSame(2, $db->querySingle('PRAGMA temp_store'));
         self::assertSame(0, $db->querySingle('PRAGMA mmap_size'));
@@ -258,7 +258,7 @@ final class RecoveryMetadataMapTest extends TestCase
         try {
             putenv('WRB_RECOVERY_METADATA_CACHE_MIB' . ($setting === null ? '' : '=' . $setting));
             $map = $this->map('sqlite');
-            $database = new \ReflectionProperty($map, 'db'); $database->setAccessible(true);
+            $database = new \ReflectionProperty($map, 'db'); if (\PHP_VERSION_ID < 80100) { $database->setAccessible(true); }
             self::assertSame(-$kib, $database->getValue($map)->querySingle('PRAGMA cache_size'));
             $map->put('cache-test', ['ok' => true]);
             // Reopening must retain the validated per-map setting, not reread a changed environment.
@@ -286,7 +286,7 @@ final class RecoveryMetadataMapTest extends TestCase
             }
         };
         try {
-            $configure = new \ReflectionMethod($map, 'configure'); $configure->setAccessible(true);
+            $configure = new \ReflectionMethod($map, 'configure'); if (\PHP_VERSION_ID < 80100) { $configure->setAccessible(true); }
             $this->expectException(RuntimeException::class);
             $this->expectExceptionMessage('The recovery metadata database settings were not applied.');
             $configure->invoke($map, $db, $writer);
@@ -352,7 +352,7 @@ final class RecoveryMetadataMapTest extends TestCase
     {
         $map = $this->map('sqlite');
         $map->put('a', ['x' => 1]);
-        $read = static function (string $name) use ($map) { $property = new \ReflectionProperty($map, $name); $property->setAccessible(true); return $property; };
+        $read = static function (string $name) use ($map) { $property = new \ReflectionProperty($map, $name); if (\PHP_VERSION_ID < 80100) { $property->setAccessible(true); } return $property; };
         $statements = $read('statements');
         $statements->setValue($map, [
             'one' => new class { public function close() { throw new \RuntimeException('simulated statement close failure'); } },
@@ -373,11 +373,12 @@ final class RecoveryMetadataMapTest extends TestCase
     {
         $map = $this->map('sqlite');
         $map->put('a', ['x' => 1]);
-        $db = new \ReflectionProperty($map, 'db'); $db->setAccessible(true);
-        $pin = new \ReflectionProperty($map, 'pin'); $pin->setAccessible(true);
+        $db = new \ReflectionProperty($map, 'db'); if (\PHP_VERSION_ID < 80100) { $db->setAccessible(true); }
+        $pin = new \ReflectionProperty($map, 'pin'); if (\PHP_VERSION_ID < 80100) { $pin->setAccessible(true); }
         $real = $db->getValue($map);
         $failing = new class(':memory:') extends \SQLite3 {
             public $fail = true;
+            #[\ReturnTypeWillChange]
             public function close() { return $this->fail ? false : parent::close(); }
         };
         $db->setValue($map, $failing);

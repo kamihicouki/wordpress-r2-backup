@@ -160,7 +160,7 @@ final class ObjectServiceTest extends TestCase
         curl_setopt_array($curl, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_HTTPHEADER => $headers, CURLOPT_POSTFIELDS => is_array($body) ? json_encode($body, JSON_THROW_ON_ERROR) : $body, CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => 5, CURLOPT_PROXY => '', CURLOPT_FOLLOWLOCATION => false]);
         $response = curl_exec($curl);
         $status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-        curl_close($curl);
+        if (!($curl instanceof \CurlHandle)) { curl_close($curl); }
         $json = is_string($response) && (str_starts_with($response, '{') || str_starts_with($response, '['));
         return [$status, $json ? json_decode($response, true, 16, JSON_THROW_ON_ERROR) : $response];
     }

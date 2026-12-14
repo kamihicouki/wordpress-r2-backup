@@ -66,7 +66,7 @@ final class R2DestinationRetryTest extends TestCase
         $connection = ['accountId' => str_repeat('a', 32), 'bucket' => 'backup-test', 'accessKeyId' => str_repeat('b', 32),
             'secretAccessKey' => str_repeat('c', 64), 'unitId' => str_repeat('d', 64)];
         $repository = new DirectR2Repository($connection, null, $clock, null, null, $workspace);
-        $options = new \ReflectionMethod($repository, 'curlOptions'); $options->setAccessible(true);
+        $options = new \ReflectionMethod($repository, 'curlOptions'); if (\PHP_VERSION_ID < 80100) { $options->setAccessible(true); }
         $request = ['method' => 'GET', 'headers' => [], 'url' => 'https://fixture.invalid', 'body' => null];
         foreach ([[7200], [18000, 24000], [60]] as $delays) {
             $response = (object) ['headers' => [], 'bytes' => 0, 'status' => 0, 'retryObserved' => false];
@@ -154,7 +154,7 @@ PHP;
 
     private function request(DirectR2Repository $repository, string $method): void
     {
-        $request = new \ReflectionMethod($repository, 'request'); $request->setAccessible(true);
+        $request = new \ReflectionMethod($repository, 'request'); if (\PHP_VERSION_ID < 80100) { $request->setAccessible(true); }
         $request->invoke($repository, $method, null, [], null, 0, hash('sha256', ''), [], 'strlen', 1024, [200]);
     }
 }

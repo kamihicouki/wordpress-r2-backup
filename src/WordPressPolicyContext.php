@@ -350,7 +350,7 @@ final class WordPressPolicyContext
     {
         $sql = 'SELECT ' . implode(',', array_map([self::class, 'identifier'], $fields)) . ' FROM ' . self::identifier($table) . $where . $order;
         $handle = null;
-        if (property_exists($this->wpdb, 'dbh')) { $property = new \ReflectionProperty($this->wpdb, 'dbh'); $property->setAccessible(true); $handle = $property->getValue($this->wpdb); }
+        if (property_exists($this->wpdb, 'dbh')) { $property = new \ReflectionProperty($this->wpdb, 'dbh'); if (\PHP_VERSION_ID < 80100) { $property->setAccessible(true); } $handle = $property->getValue($this->wpdb); }
         if ($handle instanceof \mysqli) {
             $projection = implode(',', array_map(static function (string $field) use ($table): string {
                 return 'CAST(' . self::identifier($table) . '.' . self::identifier($field) . ' AS BINARY) AS ' . self::identifier($field);

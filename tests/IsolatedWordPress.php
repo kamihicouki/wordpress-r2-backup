@@ -92,7 +92,7 @@ final class IsolatedWordPress
         if ($role !== 'guest') { $options[CURLOPT_COOKIEFILE] = $this->cookies[$role]; $options[CURLOPT_COOKIEJAR] = $this->cookies[$role]; }
         if ($fields !== null) { $options[CURLOPT_POST] = true; $options[CURLOPT_POSTFIELDS] = http_build_query($fields); }
         curl_setopt_array($handle, $options); $body = curl_exec($handle); $status = curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
-        $errorCode = curl_errno($handle); curl_close($handle);
+        $errorCode = curl_errno($handle); if (!($handle instanceof \CurlHandle)) { curl_close($handle); }
         if (!is_string($body)) { throw new RuntimeException('Fixture HTTP request failed (cURL errno ' . $errorCode . ').'); }
         return ['status' => $status, 'headers' => $headers, 'body' => $body];
     }

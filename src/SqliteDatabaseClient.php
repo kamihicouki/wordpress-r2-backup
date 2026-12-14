@@ -51,7 +51,8 @@ final class SqliteDatabaseClient implements RecoveryDatabase
         $oldMask = umask(0077);
         try {
             $dsn = 'mysql-on-sqlite:path=' . str_replace(';', ';;', $this->path) . ';dbname=sqlite';
-            $this->sqlite = new \PDO('sqlite:' . $this->path, null, null, [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]);
+            $pdoClass = class_exists(\Pdo\Sqlite::class) ? \Pdo\Sqlite::class : \PDO::class;
+            $this->sqlite = new $pdoClass('sqlite:' . $this->path, null, null, [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]);
             $this->database = new \WP_MySQL_On_SQLite($dsn, null, null, [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
                 'sqlite_pdo' => $this->sqlite, 'sqlite_journal_mode' => 'DELETE', 'sqlite_synchronous' => 'FULL', 'sqlite_busy_timeout' => 5000]);
             $this->internalTables = $this->physicalTables();
