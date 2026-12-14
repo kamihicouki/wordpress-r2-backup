@@ -41,6 +41,28 @@ final class V4RestorerTest extends TestCase
         Fixture::cleanup();
     }
 
+    public function testCaseDistinctMediaIsRestoredOrRejectedBeforePublication(): void
+    {
+        $this->fixture('media-case-distinct');
+        $probe = $this->directory . '/test-case-a';
+        touch($probe);
+        $caseSensitive = !file_exists($this->directory . '/test-case-A');
+        unlink($probe);
+        if (!$caseSensitive) {
+            try { $this->recover(); self::fail('Ambiguous publication must be rejected.'); }
+            catch (RuntimeException $error) {
+                self::assertStringContainsString('requires a case-sensitive recovery filesystem', $error->getMessage());
+                self::assertDirectoryDoesNotExist($this->directory . '/restored');
+            }
+            return;
+        }
+        $result = $this->recover();
+        $root = $this->directory . '/restored/roots/r0001/wp-content/uploads/2026';
+        self::assertSame(7, $result['files']);
+        self::assertSame('hello worldhello world', file_get_contents($root . '/photo.jpg'));
+        self::assertSame('hello world', file_get_contents($root . '/Photo.jpg'));
+    }
+
     public function testSnapshotAloneRestoresSplitFilesRootsLinksModesAndIndependentInodes(): void
     {
         $events = [];
@@ -587,6 +609,11 @@ final class V4RestorerTest extends TestCase
                 ['type' => 'directory', 'rootId' => 'r0001', 'path' => 'wp-content/uploads-not-media', 'mode' => 0750],
                 ['type' => 'file', 'rootId' => 'r0001', 'path' => 'wp-content/uploads-not-media/keep.txt', 'size' => 11, 'mode' => 0640], ['type' => 'part', 'content' => $textRef], ['type' => 'end', 'sha256' => $text['sha256']],
             ]);
+            if ($variant === 'media-case-distinct') {
+                $second[] = ['type' => 'file', 'rootId' => 'r0001', 'path' => 'wp-content/uploads/2026/Photo.jpg', 'size' => 11, 'mode' => 0640];
+                $second[] = ['type' => 'part', 'content' => $textRef];
+                $second[] = ['type' => 'end', 'sha256' => $text['sha256']];
+            }
             if (in_array($variant, ['media-link-target', 'media-link-traversal'], true)) { $second[] = ['type' => 'symlink', 'rootId' => 'r0001', 'path' => 'media-shortcut', 'target' => $variant === 'media-link-target' ? 'wp-content/uploads/2026/photo.jpg' : 'wp-content/uploads/../themes/icon.svg']; }
         }
         if ($variant === 'file-mismatch') { $second[0]['sha256'] = str_repeat('f', 64); }
@@ -613,6 +640,9 @@ final class V4RestorerTest extends TestCase
         if ($variant === 'dense') { $this->manifest['counts']['files'] = 67; $this->manifest['counts']['fileBytes'] = 67 * 11; }
         if (strpos($variant, 'media') === 0) {
             $this->manifest['counts']['files'] = 6; $this->manifest['counts']['fileBytes'] = 77; $this->manifest['counts']['directories'] = 6;
+            if ($variant === 'media-case-distinct') {
+                ++$this->manifest['counts']['files']; $this->manifest['counts']['fileBytes'] += 11;
+            }
             $this->manifest['counts']['links'] = in_array($variant, ['media-link-target', 'media-link-traversal'], true) ? 3 : 2;
             $this->manifest['roots'][] = ['id' => 'r0002', 'name' => 'r0002', 'sourcePath' => '/does-not-exist/other-source', 'type' => 'directory', 'mode' => 0700];
         }

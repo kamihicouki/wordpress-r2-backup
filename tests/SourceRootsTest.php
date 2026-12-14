@@ -209,6 +209,18 @@ final class SourceRootsTest extends TestCase
         iterator_to_array((new SourceRoots($site))->entries());
     }
 
+    public function testAsciiCaseDistinctRegularMediaFilesAreBothCaptured(): void
+    {
+        $site = Fixture::temp();
+        $relative = 'wp-content/uploads/2026/';
+        Fixture::write($site, $relative . 'photo.jpg', 'first');
+        if (file_exists($site . '/' . $relative . 'Photo.jpg')) { self::markTestSkipped('Requires a case-sensitive filesystem.'); }
+        Fixture::write($site, $relative . 'Photo.jpg', 'second');
+        $paths = array_column(iterator_to_array((new SourceRoots($site))->entries(), false), 'path');
+        self::assertContains($relative . 'photo.jpg', $paths);
+        self::assertContains($relative . 'Photo.jpg', $paths);
+    }
+
     public function testUnicodeCaseFoldCollisionsAreRejected(): void
     {
         $site = Fixture::temp(); Fixture::write($site, 'straße', 'one'); Fixture::write($site, 'strasse', 'two');
