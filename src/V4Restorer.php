@@ -70,6 +70,9 @@ final class V4Restorer
             $state['metadataBackend'] = $plan->backend(); $state['phase'] = 'prepare'; $this->saveState($workspace, $state);
             $this->prepare($manifest, $identity, $scan, true, $plan, $progressListener);
             $mediaDryRun = $localMediaDryRunPrefix === null ? null : $this->mediaDryRun($localMediaDryRunPrefix, $plan);
+            if ($plan->get('policy:case-distinct-media') !== null) {
+                FileSafety::requireCaseSensitiveDirectory($state['destination'] === null ? $workspace : $destination);
+            }
             if ($summary !== null) {
                 $preview = $this->summary($manifest, true);
                 if ($mediaDryRun !== null) { $preview['restoreMode'] = 'local-system-media-dry-run'; $preview['mediaDryRun'] = $mediaDryRun; }
@@ -372,7 +375,16 @@ final class V4Restorer
             $prefix = $prefix === '' ? $part : $prefix . '/' . $part;
             $key = 'fold:' . mb_convert_case(\Normalizer::normalize($prefix, \Normalizer::FORM_C), MB_CASE_FOLD, 'UTF-8');
             $prior = $map->get($key);
-            if ($prior !== null && $prior !== ['path' => $prefix]) { throw new RuntimeException('V4 paths collide after Unicode normalization and case folding.'); }
+            if ($prior !== null && $prior !== ['path' => $prefix]) {
+                $base = implode('/', array_slice($parts, 0, 2)) . '/';
+                if ($index !== $last || $record['type'] !== 'file'
+                    || ($map->get('entry:' . $prior['path'])['type'] ?? null) !== 'file'
+                    || !FileSafety::isMediaAsciiCasePair(substr($prior['path'], strlen($base)), substr($prefix, strlen($base)))
+                    || strpos($prior['path'], $base) !== 0) {
+                    throw new RuntimeException('V4 paths collide after Unicode normalization and case folding.');
+                }
+                if ($map->get('policy:case-distinct-media') === null) { $map->put('policy:case-distinct-media', ['required' => true]); }
+            }
             if ($prior === null) { $map->put($key, ['path' => $prefix]); }
             if ($index < $last && ($map->get('entry:' . $prefix)['type'] ?? 'directory') !== 'directory') { throw new RuntimeException('V4 file or link is an ancestor of another entry.'); }
         }

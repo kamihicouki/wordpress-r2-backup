@@ -131,6 +131,35 @@ final class FileSafety
         }
     }
 
+    /** Only exact regular-file names under the standard uploads tree may differ by ASCII case. */
+    public static function isMediaAsciiCasePair(string $left, string $right): bool
+    {
+        if ($left === $right || dirname($left) !== dirname($right) || strpos($left, 'wp-content/uploads/') !== 0) { return false; }
+        $leftName = basename($left); $rightName = basename($right);
+        return preg_match('/\A[\x20-\x7e]+\z/D', $leftName) === 1 && preg_match('/\A[\x20-\x7e]+\z/D', $rightName) === 1
+            && strtr($leftName, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+                === strtr($rightName, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz');
+    }
+
+    public static function requireCaseSensitiveDirectory(string $directory): void
+    {
+        self::privateDirectory($directory);
+        $probe = '.wrb-case-probe-' . bin2hex(random_bytes(12));
+        $upper = $directory . '/' . $probe . 'A';
+        $lower = $directory . '/' . $probe . 'a';
+        $stream = @fopen($upper, 'xb');
+        if (!is_resource($stream)) { throw new RuntimeException('Cannot verify recovery destination filename semantics.'); }
+        try {
+            clearstatcache(true, $lower);
+            if (@lstat($lower) !== false) {
+                throw new RuntimeException('V4 media with case-distinct names requires a case-sensitive recovery filesystem.');
+            }
+        } finally {
+            fclose($stream);
+            if (!unlink($upper)) { throw new RuntimeException('Cannot remove recovery filename probe.'); }
+        }
+    }
+
     private static function fold(string $path): string
     {
         return mb_convert_case(\Normalizer::normalize($path, \Normalizer::FORM_C), MB_CASE_FOLD, 'UTF-8');

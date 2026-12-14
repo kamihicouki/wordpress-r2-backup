@@ -146,10 +146,15 @@ final class SourceRoots
             $absolute = self::join($root['sourcePath'], $path);
             self::safePath($path, $absolute);
             $folded = mb_convert_case(\Normalizer::normalize($name, \Normalizer::FORM_C), MB_CASE_FOLD, 'UTF-8');
-            if (isset($names[$folded])) { throw new SourcePathCollision('Normalized source path collision.'); }
-            $names[$folded] = $name;
             FileSafety::assertNoLinks($directory);
             $stat = self::sourceStat($absolute, $selection === null);
+            if (isset($names[$folded])) {
+                $prior = $names[$folded];
+                if ($prior['type'] !== 0100000 || $stat['type'] !== 0100000
+                    || !FileSafety::isMediaAsciiCasePair($prior['path'], $path)) {
+                    throw new SourcePathCollision('Normalized source path collision.');
+                }
+            } else { $names[$folded] = ['path' => $path, 'type' => $stat['type']]; }
             if ($this->ownedMaintenance($absolute, $stat, $owner)) { continue; }
             self::countEntry($count);
             $entry = $this->selectedEntry($root, $path, $absolute, $stat, $owner, $selection);
