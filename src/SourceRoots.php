@@ -138,16 +138,12 @@ final class SourceRoots
         if ($stat['type'] !== 0040000) { throw self::failure($directory, 'A source directory changed type.'); }
         try { $iterator = new \DirectoryIterator($directory); }
         catch (\UnexpectedValueException $error) { throw self::failure($directory, 'Cannot read the source directory.'); }
-        $names = [];
         foreach ($iterator as $item) {
             if ($item->isDot()) { continue; }
             $name = $item->getFilename();
             $path = $relative === '' ? $name : $relative . '/' . $name;
             $absolute = self::join($root['sourcePath'], $path);
             self::safePath($path, $absolute);
-            $folded = mb_convert_case(\Normalizer::normalize($name, \Normalizer::FORM_C), MB_CASE_FOLD, 'UTF-8');
-            if (isset($names[$folded])) { throw new SourcePathCollision('Normalized source path collision.'); }
-            $names[$folded] = $name;
             FileSafety::assertNoLinks($directory);
             $stat = self::sourceStat($absolute, $selection === null);
             if ($this->ownedMaintenance($absolute, $stat, $owner)) { continue; }

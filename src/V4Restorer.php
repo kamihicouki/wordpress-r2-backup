@@ -68,8 +68,10 @@ final class V4Restorer
             $backend = getenv('WRB_RECOVERY_METADATA_BACKEND');
             $plan = RecoveryMetadataMap::create($scan . '/metadata', $backend === false || $backend === '' ? 'auto' : $backend);
             $state['metadataBackend'] = $plan->backend(); $state['phase'] = 'prepare'; $this->saveState($workspace, $state);
-            $this->prepare($manifest, $identity, $scan, true, $plan, $progressListener);
+            $nameProbe = $scan . '/name-check';
+            $this->prepare($manifest, $identity, $scan, true, $plan, $progressListener, $nameProbe, $localMediaDryRunPrefix);
             $mediaDryRun = $localMediaDryRunPrefix === null ? null : $this->mediaDryRun($localMediaDryRunPrefix, $plan);
+            $this->assertDestinationNames($nameProbe);
             if ($summary !== null) {
                 $preview = $this->summary($manifest, true);
                 if ($mediaDryRun !== null) { $preview['restoreMode'] = 'local-system-media-dry-run'; $preview['mediaDryRun'] = $mediaDryRun; }
@@ -211,7 +213,7 @@ final class V4Restorer
         finally { flock($lock, LOCK_UN); fclose($lock); }
     }
 
-    private function prepare(array $manifest, $identity, string $scan, bool $payload = true, ?RecoveryMetadataMap $map = null, ?callable $progress = null): RecoveryMetadataMap
+    private function prepare(array $manifest, $identity, string $scan, bool $payload = true, ?RecoveryMetadataMap $map = null, ?callable $progress = null, ?string $nameProbe = null, ?string $mediaPrefix = null): RecoveryMetadataMap
     {
         $map = $map ?? RecoveryMetadataMap::create($scan . '/metadata', 'legacy');
         if (!mkdir($scan . '/packs', 0700)) { throw new RuntimeException('Cannot create v4 pack workspace.'); }
@@ -272,7 +274,8 @@ final class V4Restorer
             $root = $roots[$record['rootId']] ?? null;
             if ($root === null || ($root['type'] === 'file' && ($record['type'] !== 'file' || $record['path'] !== basename($root['sourcePath'])))) { throw new RuntimeException('V4 filesystem record belongs to an invalid source root.'); }
             $path = 'roots/' . $root['name'] . '/' . $record['path'];
-            $this->register($path, $record, $map);
+            $published = $mediaPrefix === null || !$this->withinMedia($path, $mediaPrefix);
+            $this->register($path, $record, $map, $published ? $nameProbe : null);
             if ($record['type'] === 'file') { ++$counts['files']; $counts['fileBytes'] += $record['size']; $file = ['record' => $record, 'path' => $path, 'bytes' => 0, 'hash' => hash_init('sha256')]; }
             elseif ($record['type'] === 'directory') { ++$counts['directories']; }
             else { ++$counts['links']; }
@@ -364,21 +367,55 @@ final class V4Restorer
         return $bytes;
     }
 
-    private function register(string $path, array $record, RecoveryMetadataMap $map): void
+    private function register(string $path, array $record, RecoveryMetadataMap $map, ?string $nameProbe): void
     {
         if ($map->get('entry:' . $path) !== null) { throw new RuntimeException('Repeated v4 filesystem path.'); }
-        $prefix = ''; $parts = explode('/', $path); $last = count($parts) - 1;
-        foreach ($parts as $index => $part) {
-            $prefix = $prefix === '' ? $part : $prefix . '/' . $part;
-            $key = 'fold:' . mb_convert_case(\Normalizer::normalize($prefix, \Normalizer::FORM_C), MB_CASE_FOLD, 'UTF-8');
-            $prior = $map->get($key);
-            if ($prior !== null && $prior !== ['path' => $prefix]) { throw new RuntimeException('V4 paths collide after Unicode normalization and case folding.'); }
-            if ($prior === null) { $map->put($key, ['path' => $prefix]); }
-            if ($index < $last && ($map->get('entry:' . $prefix)['type'] ?? 'directory') !== 'directory') { throw new RuntimeException('V4 file or link is an ancestor of another entry.'); }
-        }
         $parent = dirname($path);
         if (($map->get('entry:' . $parent)['type'] ?? null) !== 'directory') { throw new RuntimeException('V4 entry appears before its saved parent directory.'); }
+        if ($nameProbe !== null) {
+            $name = basename($path);
+            $folded = mb_convert_case(\Normalizer::normalize($name, \Normalizer::FORM_C), MB_CASE_FOLD, 'UTF-8');
+            $key = 'fold:' . $parent . '/' . $folded;
+            $prior = $map->get($key);
+            if ($prior === null) {
+                $map->put($key, ['name' => $name]);
+            } else {
+                $this->probeDestinationName($nameProbe, $key, $prior['name'], $name);
+            }
+        }
         $map->put('entry:' . $path, $record);
+    }
+
+    private function probeDestinationName(string $probe, string $key, string $first, string $name): void
+    {
+        // 公開先と同じボリュームの非公開領域で、同名候補を上書きなしで作成する。
+        $error = 'Recovery destination cannot preserve distinct v4 path names.';
+        if (!is_dir($probe) && !mkdir($probe, 0700)) { throw new RuntimeException($error); }
+        $group = $probe . '/' . hash('sha256', $key);
+        $names = [$name];
+        if (!is_dir($group)) {
+            if (!mkdir($group, 0700)) { throw new RuntimeException($error); }
+            array_unshift($names, $first);
+        }
+        foreach ($names as $candidate) {
+            $stream = @fopen($group . '/' . $candidate, 'xb');
+            if ($stream === false) { throw new RuntimeException($error); }
+            try {
+                if (fwrite($stream, $candidate) !== strlen($candidate)) { throw new RuntimeException($error); }
+            } finally { fclose($stream); }
+        }
+    }
+
+    private function assertDestinationNames(string $probe): void
+    {
+        if (!is_dir($probe)) { return; }
+        foreach (new \FilesystemIterator($probe) as $group) {
+            foreach (new \FilesystemIterator($group->getPathname()) as $entry) {
+                if (file_get_contents($entry->getPathname()) !== $entry->getFilename()) {
+                    throw new RuntimeException('Recovery destination cannot preserve distinct v4 path names.');
+                }
+            }
+        }
     }
 
     private function linkDestination(string $path, string $target, RecoveryMetadataMap $map, ?string $unavailablePrefix = null): string
