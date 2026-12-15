@@ -38,6 +38,9 @@ function page(state, historyOnly) {
     ['wrb-live-status', 'wrb-live-checked', 'wrb-live-detail', 'wrb-live-announce'].forEach(id => make(id === 'wrb-live-announce' ? 'p' : 'div', id));
     const start = make('button'); start.dataset.wrbCommand = 'start'; start.dataset.wrbReady = '1';
     const step = make('button'); step.dataset.wrbCommand = 'step';
+    const sourceAudit = make('section'); sourceAudit.dataset.wrbSourceDone = '0'; sourceAudit.dataset.wrbSourceWarning = '0';
+    const sourceButton = make('button'); sourceButton.disabled = !!(state && ['queued', 'capturing', 'uploading'].includes(state.status));
+    const sourceStatus = make('div', 'wrb-source-audit-status');
     // The server-rendered cancel block; its visibility matches the server rule for the initial state.
     const cancel = make('div'); const cancelSubmit = make('input'); cancelSubmit.setAttribute('type', 'submit'); cancel.append(cancelSubmit);
     cancel.hidden = !(state && ['capturing', 'uploading', 'failed'].includes(state.status)); cancelSubmit.disabled = cancel.hidden;
@@ -51,12 +54,12 @@ function page(state, historyOnly) {
         visibilityState: 'visible',
         getElementById: id => historyOnly ? null : (byId[id] || null),
         createElement: tag => new FakeNode(tag),
-        querySelector: selector => (historyNodes[selector] || {'[data-wrb-cancel]': cancel, '[name="wrb_manual_mode"]:checked': manualMode, '[data-wrb-maintenance-confirm]': maintenanceConfirm, '[data-wrb-online-confirm]': onlineConfirm}[selector] || null),
+        querySelector: selector => (historyNodes[selector] || {'[data-wrb-cancel]': cancel, '[name="wrb_manual_mode"]:checked': manualMode, '[data-wrb-maintenance-confirm]': maintenanceConfirm, '[data-wrb-online-confirm]': onlineConfirm, '[data-wrb-source-audit]': sourceAudit, '[data-wrb-source-check]': sourceButton}[selector] || null),
         querySelectorAll: selector => (selector === '[data-wrb-command]' ? [start, step] : (selector === '[name="wrb_manual_mode"]' ? [manualMode] : [])),
         addEventListener: (type, listener) => { (documentListeners[type] = documentListeners[type] || []).push(listener); },
         dispatch: type => (documentListeners[type] || []).forEach(listener => listener()),
     };
-    return { byId, start, step, cancel, cancelSubmit, manualMode, writers, downtime, onlineAck, maintenanceConfirm, onlineConfirm, document, notice, title, message, link, unavailable, announce };
+    return { byId, start, step, sourceAudit, sourceButton, sourceStatus, cancel, cancelSubmit, manualMode, writers, downtime, onlineAck, maintenanceConfirm, onlineConfirm, document, notice, title, message, link, unavailable, announce };
 }
 
 function harness(initialState, responses, historyOnly = false) {
@@ -260,6 +263,71 @@ const scenarios = {
         assert.strictEqual(h.requests[0].get('onlineAck'), '1');
         assert.ok(h.text().includes('保守なし'));
         assert.ok(!h.text().includes('取得（サイトは保守状態）'));
+    },
+    async 'failed-blocker-renders-cause-and-path'() {
+        const failed = {
+            status: 'failed',
+            message: 'ファイル名またはパスに使用できない文字（コロン : やバックスラッシュ \\、制御文字など）が含まれるため、取得を中止しました。',
+            completed: 0,
+            total: 0,
+            startedAt: '2026-12-15T05:24:03Z',
+            blocker: {
+                code: 'capture_unsafe_path',
+                label: '使用できない文字を含むパス',
+                summary: 'ファイル名またはパスに使用できない文字が含まれます。',
+                next: '該当ファイルを削除・リネームするか除外してください。',
+                path: 'wp-content/plugins/simple-content-search/.agent/workflows/conductor:newTrack.md',
+            },
+        };
+        const h = harness(uploading, [ok(failed)]); await h.settle();
+        assert.strictEqual(h.view.sourceButton.disabled, true, 'preflight button is disabled while backup is active');
+        await h.fire();
+        assert.strictEqual(h.view.sourceButton.disabled, false, 'preflight button re-enables once backup stops');
+        const statusText = h.view.byId['wrb-live-status'].textContent;
+        assert.ok(statusText.includes('バックアップできない原因：使用できない文字を含むパス'));
+        assert.ok(statusText.includes('該当パス（先頭1件）: wp-content/plugins/simple-content-search/.agent/workflows/conductor:newTrack.md'));
+        assert.ok(statusText.includes('次にすること: 該当ファイルを削除・リネームするか除外してください。'));
+    },
+    async 'source-preflight-walks-slices-and-disables-while-active'() {
+        const runId = 'c'.repeat(32);
+        const slice1 = {
+            runId,
+            done: false,
+            warning: false,
+            checkedAt: 1700000001,
+            lines: ['ファイルとフォルダーを走査中です（確認済み 4,000 件 ／ 保存対象 3,800 件）。この画面を閉じると確認は停止します。'],
+        };
+        const slice2 = {
+            runId,
+            done: true,
+            warning: true,
+            checkedAt: 1700000005,
+            lines: [
+                '警告：バックアップを取得できない原因が 10 件見つかりました（検査総数 12,345 件）。解消または除外するまでバックアップは途中で停止します。',
+                '・使用できない文字を含むパス（10 件）：該当ファイルを削除・リネームするか除外してください。',
+                '該当パス（先頭 2 件）：wp-content/plugins/simple-content-search/.agent/workflows/conductor:implement.md , wp-content/plugins/simple-content-search/.agent/workflows/conductor:newTrack.md（ほか 8 件）',
+            ],
+        };
+        const h = harness(complete, [ok(slice1), ok(slice2)]); await h.settle();
+        assert.deepStrictEqual(h.pendingDelays(), [60000]);
+        h.view.sourceButton.listeners.click[0](); await h.settle();
+        assert.deepStrictEqual(h.commands, ['preflight']);
+        assert.strictEqual(h.requests[0].get('restart'), '1');
+        assert.strictEqual(h.view.sourceAudit.dataset.wrbSourceDone, '0');
+        assert.strictEqual(h.view.sourceButton.disabled, true, 'controls stay disabled during preflight slices');
+        const stepTimer = h.timers.find(t => t.delay === 100);
+        assert.ok(stepTimer, 'schedules 100ms slice continuation');
+        h.timers.splice(h.timers.indexOf(stepTimer), 1);
+        stepTimer.fn(); await h.settle();
+        assert.deepStrictEqual(h.commands, ['preflight', 'preflight']);
+        assert.strictEqual(h.requests[1].get('run'), runId);
+        assert.strictEqual(h.view.sourceAudit.dataset.wrbSourceDone, '1');
+        assert.strictEqual(h.view.sourceAudit.dataset.wrbSourceWarning, '1');
+        assert.ok(h.view.sourceStatus.classList.contains('wrb-alert'));
+        assert.ok(h.view.sourceStatus.classList.contains('wrb-alert-stack'));
+        assert.ok(h.view.sourceStatus.textContent.includes('conductor:implement.md'));
+        assert.strictEqual(h.view.sourceStatus.focusCalls, 1, 'moves focus to preflight result after user button click');
+        assert.strictEqual(h.view.sourceButton.disabled, false);
     },
 };
 

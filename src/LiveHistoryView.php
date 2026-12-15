@@ -25,8 +25,10 @@ final class LiveHistoryView
             'complete' => 'が完了しました', 'failed' => 'に失敗しました', 'interrupted' => 'が中断しました',
             'skipped' => 'を見送りました', 'cancelled' => 'を取り消しました'];
         $when = self::date($run['updatedAt'] ?? null);
+        $summary = self::result($run);
+        $pathNote = $summary[4] !== '' ? '（該当パス: ' . $summary[4] . '）' : '';
         return ['id' => $run['id'], 'status' => $status, 'title' => $name . $titles[$run['status']],
-            'message' => ($when === null ? '' : $when->format('Y/m/d H:i') . ' · ') . self::result($run)[1]];
+            'message' => ($when === null ? '' : $when->format('Y/m/d H:i') . ' · ') . $summary[1] . $pathNote];
     }
 
     public static function renderNotice(?array $notice, bool $available): void
@@ -164,7 +166,7 @@ final class LiveHistoryView
     private static function renderDetails(array $run, array $filters, string $pane, string $focus, ?array $policy): void
     {
         $outcome = self::outcome($run);
-        [$heading, $description, $next, $action] = self::result($run);
+        [$heading, $description, $next, $action, $blockerPath] = self::result($run);
         echo '<section class="wrb-panel wrb-history-detail" aria-labelledby="wrb-history-detail-title"><header class="wrb-history-detail-head"><div>'
             . '<p class="wrb-muted">実行の詳細</p><h2 id="wrb-history-detail-title" tabindex="-1"' . ($focus === 'heading' ? ' data-wrb-history-focus' : '') . '>'
             . esc_html(self::SOURCES[self::source($run)]) . '</h2></div>' . self::badge($outcome) . '</header>';
@@ -175,10 +177,14 @@ final class LiveHistoryView
         $elapsed = self::duration($run);
         if ($elapsed !== '—') { self::definition('所要時間', esc_html($elapsed)); }
         echo '</dl><div class="wrb-history-result" data-outcome="' . esc_attr($outcome) . '"><h3>' . esc_html($heading) . '</h3><p>' . esc_html($description) . '</p>';
+        if ($blockerPath !== '') {
+            echo '<p><strong>該当パス（先頭1件）</strong> <code>' . esc_html($blockerPath) . '</code></p>';
+        }
         if ($next !== '') {
             echo '<p><strong>次にすること</strong> ' . esc_html($next);
             if ($action !== '') {
-                echo ' <a href="' . esc_url(LiveAdmin::url($action)) . '">' . ($action === 'privacy' ? '保存範囲と除外設定を開く' : 'バックアップ設定を開く') . '</a>';
+                $actionLabel = $action === 'privacy' ? '保存範囲と除外設定を開く' : ($action === 'settings' ? '保存期間と容量を開く' : 'バックアップ設定を開く');
+                echo ' <a href="' . esc_url(LiveAdmin::url($action)) . '">' . $actionLabel . '</a>';
             }
             echo '</p>';
         }
@@ -225,8 +231,10 @@ final class LiveHistoryView
         }
         echo '<ol class="wrb-history-timeline" aria-label="工程ごとの記録">';
         foreach ($events as $event) {
+            $eventText = (string) ($event['message'] ?? '');
+            $eventPath = CaptureBlocker::sanitizeRelativePath($event['blockerPath'] ?? null);
             echo '<li>' . self::timeMarkup(self::date($event['at'] ?? null), 'm/d H:i:s')
-                . '<span>' . esc_html($event['message'] ?? '') . '</span></li>';
+                . '<span>' . esc_html($eventText) . ($eventPath !== null ? ' <code>' . esc_html($eventPath) . '</code>' : '') . '</span></li>';
         }
         echo '</ol>';
     }
@@ -342,29 +350,32 @@ final class LiveHistoryView
             if (($event['code'] ?? '') !== 'failed_cleanup') { $last = $event; break; }
         }
         $results = [
-            'queued' => ['開始待ち', 'バックアップの開始を受け付けました。', '', ''],
-            'capturing' => ['ファイルとデータベースを取得中', '取得対象の総数を確認中です。', '', ''],
-            'uploading' => ['R2に転送・照合中', '暗号化した保存物を転送し、R2上の内容を照合しています。', '', ''],
-            'complete' => ['R2の照合まで完了', 'R2上の保存物の照合が完了しました。', '', ''],
-            'failed' => ['バックアップが停止しました', '保存物の照合が完了する前に処理が止まりました。', '実行ログで停止した工程を確認してください。', 'backup'],
-            'interrupted' => ['バックアップが中断しました', 'この実行の完了を確認できませんでした。', '実行ログと現在の状態を確認してから、転送の再開を試してください。', 'backup'],
-            'skipped' => ['予定されていた実行を見送りました', 'この予定では新しいバックアップを開始しませんでした。', '', ''],
-            'cancelled' => ['バックアップを取り消しました', 'この実行は取り消されました。', '', ''],
+            'queued' => ['開始待ち', 'バックアップの開始を受け付けました。', '', '', ''],
+            'capturing' => ['ファイルとデータベースを取得中', '取得対象の総数を確認中です。', '', '', ''],
+            'uploading' => ['R2に転送・照合中', '暗号化した保存物を転送し、R2上の内容を照合しています。', '', '', ''],
+            'complete' => ['R2の照合まで完了', 'R2上の保存物の照合が完了しました。', '', '', ''],
+            'failed' => ['バックアップが停止しました', '保存物の照合が完了する前に処理が止まりました。', '実行ログで停止した工程を確認してください。', 'backup', ''],
+            'interrupted' => ['バックアップが中断しました', 'この実行の完了を確認できませんでした。', '実行ログと現在の状態を確認してから、転送の再開を試してください。', 'backup', ''],
+            'skipped' => ['予定されていた実行を見送りました', 'この予定では新しいバックアップを開始しませんでした。', '', '', ''],
+            'cancelled' => ['バックアップを取り消しました', 'この実行は取り消されました。', '', '', ''],
         ];
-        $result = $results[$status] ?? ['実行状況を確認できません', '記録された状態を読み取れません。', '', ''];
+        $result = $results[$status] ?? ['実行状況を確認できません', '記録された状態を読み取れません。', '', '', ''];
         if (in_array($status, ['failed', 'interrupted', 'skipped'], true) && isset($last['message'])) { $result[1] = $last['message']; }
-        $next = [
-            'capture_path_collision' => ['取得対象のファイル名やフォルダー名と参照元を確認し、名前の衝突を解消してから再実行してください。', 'backup'],
-            'capture_path_review' => ['対象に含めるファイルと除外するファイルを確認してください。', 'privacy'],
-            'capture_unsupported_engine' => ['保守を伴う取得が可能か確認してください。', 'backup'],
-            'launch_failed' => ['バックグラウンド実行用のPHPの設定を確認してください。', 'backup'],
-            'auto_resume_waiting' => ['', ''],
-            'auto_resume_exhausted' => ['R2の接続を確認してください。', 'backup'],
-            'transfer_connection' => ['R2への接続を確認し、暗号文の転送を再開してください。', 'backup'],
-            'schedule_unavailable' => ['接続設定とサーバー側の定期実行設定を確認してください。', 'backup'],
-            'schedule_missed' => ['サーバー側の起動状況と次回の予定を確認してください。', 'backup'],
-        ][$last['code'] ?? ''] ?? null;
+        $lastCode = (string) ($last['code'] ?? '');
+        $blockerDetail = CaptureBlocker::describe($lastCode);
+        $next = $blockerDetail !== null
+            ? [$blockerDetail['next'], $blockerDetail['tab']]
+            : ([
+                'launch_failed' => ['バックグラウンド実行用のPHPの設定を確認してください。', 'backup'],
+                'auto_resume_waiting' => ['', ''],
+                'auto_resume_exhausted' => ['R2の接続を確認してください。', 'backup'],
+                'transfer_connection' => ['R2への接続を確認し、暗号文の転送を再開してください。', 'backup'],
+                'schedule_unavailable' => ['接続設定とサーバー側の定期実行設定を確認してください。', 'backup'],
+                'schedule_missed' => ['サーバー側の起動状況と次回の予定を確認してください。', 'backup'],
+            ][$lastCode] ?? null);
         if ($next !== null) { [$result[2], $result[3]] = $next; }
+        $cleanPath = CaptureBlocker::sanitizeRelativePath($last['blockerPath'] ?? null);
+        if ($cleanPath !== null && in_array($status, ['failed', 'interrupted'], true)) { $result[4] = $cleanPath; }
         return $result;
     }
 

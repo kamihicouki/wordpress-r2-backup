@@ -171,6 +171,84 @@ SCRIPT;
         }
     }
 
+    public function testFailedBlockerAndSourcePreflightPanelRenderCauseAndRelativePathWithoutAbsoluteLeaks(): void
+    {
+        $failed = [
+            'status' => 'failed',
+            'message' => 'ファイル名またはパスに使用できない文字（コロン : やバックスラッシュ \、制御文字など）が含まれるため、取得を中止しました。',
+            'completed' => 0,
+            'total' => 0,
+            'blocker' => [
+                'code' => 'capture_unsafe_path',
+                'path' => 'wp-content/plugins/simple-content-search/.agent/workflows/conductor:newTrack.md',
+                'raw' => '/home/refun/private-must-not-appear',
+            ],
+        ];
+        $public = LiveAdminView::publicState($failed);
+        self::assertSame('capture_unsafe_path', $public['blocker']['code']);
+        self::assertSame('使用できない文字を含むパス', $public['blocker']['label']);
+        self::assertSame('wp-content/plugins/simple-content-search/.agent/workflows/conductor:newTrack.md', $public['blocker']['path']);
+        self::assertArrayNotHasKey('raw', $public['blocker']);
+
+        $absAttempt = LiveAdminView::publicState([
+            'status' => 'failed',
+            'blocker' => ['code' => 'capture_unsafe_path', 'path' => '/home/refun/secret.php'],
+        ]);
+        self::assertArrayNotHasKey('path', $absAttempt['blocker']);
+
+        $html = $this->render($failed, false);
+        self::assertStringContainsString('バックアップできない原因：使用できない文字を含むパス', $html);
+        self::assertStringContainsString('該当パス（先頭1件）: <code>wp-content/plugins/simple-content-search/.agent/workflows/conductor:newTrack.md</code>', $html);
+        self::assertStringContainsString('次にすること:', $html);
+        self::assertStringContainsString('取得対象ファイルの事前確認', $html);
+        self::assertStringContainsString('data-wrb-source-check', $html);
+        self::assertStringNotContainsString('private-must-not-appear', $html);
+    }
+
+    public function testHistoryNoticeAndDetailShowSpecificCaptureBlockerCauseAndRelativePath(): void
+    {
+        $script = <<<'SCRIPT'
+namespace WordPressR2Backup;
+function esc_html($value) { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
+function esc_attr($value) { return esc_html($value); }
+function esc_url($value) { return esc_html($value); }
+function admin_url($path) { return '/wp-admin/' . $path; }
+function add_query_arg($key, $value, $url = null) { return (is_array($key) ? $value : $url) . '?' . http_build_query(is_array($key) ? $key : [$key => $value]); }
+function number_format_i18n($value) { return number_format((float) $value); }
+function wp_timezone() { return new \DateTimeZone('Asia/Tokyo'); }
+require AUTOLOAD;
+$dir = sys_get_temp_dir() . '/wrb-hist-view-' . bin2hex(random_bytes(6));
+mkdir($dir, 0700);
+$history = new BackupHistory($dir);
+$id = str_repeat('9', 64);
+$state = ['id' => $id, 'status' => 'queued', 'startedAt' => '2026-12-15T05:24:03Z', 'completed' => 0, 'total' => 0];
+$history->start($state, ['bucket' => 'refun-wp-backup-prod', 'retentionDays' => 30], 'online');
+$history->record(['id' => $id, 'status' => 'capturing'] + $state, 'capture_started');
+$history->record(['id' => $id, 'status' => 'failed'] + $state, 'capture_unsafe_path', null, null, 'wp-content/plugins/simple-content-search/.agent/workflows/conductor:newTrack.md');
+$run = $history->latest();
+$notice = LiveHistoryView::notice($run);
+$detailMethod = new \ReflectionMethod(LiveHistoryView::class, 'renderDetails');
+if (\PHP_VERSION_ID < 80100) { $detailMethod->setAccessible(true); }
+ob_start();
+$detailMethod->invoke(null, $run, ['outcome' => 'all', 'source' => 'all'], 'detail', '', null);
+$detailHtml = ob_get_clean();
+@unlink($dir . '/backup-history.json');
+@unlink($dir . '/backup-history.lock');
+@rmdir($dir);
+echo json_encode(['notice' => $notice, 'detailHtml' => $detailHtml], JSON_THROW_ON_ERROR);
+SCRIPT;
+        $script = str_replace('AUTOLOAD', var_export(dirname(__DIR__) . '/vendor/autoload.php', true), $script);
+        $process = proc_open([PHP_BINARY, '-r', $script], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
+        $output = stream_get_contents($pipes[1]); fclose($pipes[1]);
+        self::assertSame(0, proc_close($process), $output);
+        $decoded = json_decode($output, true, 16, JSON_THROW_ON_ERROR);
+        self::assertStringContainsString('使用できない文字', $decoded['notice']['message']);
+        self::assertStringContainsString('該当パス: wp-content/plugins/simple-content-search/.agent/workflows/conductor:newTrack.md', $decoded['notice']['message']);
+        self::assertStringContainsString('該当パス（先頭1件）', $decoded['detailHtml']);
+        self::assertStringContainsString('<code>wp-content/plugins/simple-content-search/.agent/workflows/conductor:newTrack.md</code>', $decoded['detailHtml']);
+        self::assertStringContainsString('保存範囲と除外設定を開く', $decoded['detailHtml']);
+    }
+
     private function render(?array $state, bool $busy, ?array $schedule = null, ?array $settings = null, array $runner = []): string
     {
         $script = <<<'SCRIPT'
