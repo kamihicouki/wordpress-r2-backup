@@ -614,16 +614,29 @@ final class LiveBackup
             return $job['state'];
         } catch (\Throwable $error) {
             if (isset($state)) {
-                $state['status'] = 'failed'; $state['message'] = $error instanceof UnsupportedOnlineDatabaseEngine
-                    ? '保守なしでは、対象データベースにInnoDB以外のテーブルがあるため実行できません。'
-                    : '取得を完了できませんでした。安全な完了世代は公開していません。';
-                if ($error instanceof ScheduledStorageLimit) { $state['message'] = $error->getMessage(); }
+                $classified = CaptureBlocker::fromThrowable($error);
+                $code = $classified['code'];
+                $blockerPath = $classified['path'];
+                $detail = CaptureBlocker::describe($code);
+                $state['status'] = 'failed';
+                if ($error instanceof ScheduledStorageLimit) {
+                    $state['message'] = $error->getMessage();
+                } elseif ($error instanceof UnsupportedOnlineDatabaseEngine) {
+                    $state['message'] = '保守なしでは、対象データベースにInnoDB以外のテーブルがあるため実行できません。';
+                } elseif ($detail !== null) {
+                    $state['message'] = $detail['summary'];
+                } else {
+                    $state['message'] = '取得を完了できませんでした。安全な完了世代は公開していません。';
+                }
+                if ($detail !== null) {
+                    $state['blocker'] = ['code' => $code] + ($blockerPath !== null ? ['path' => $blockerPath] : []);
+                }
                 try { $this->setState($state); }
                 catch (\Throwable $persistenceError) {
                     error_log('WordPress R2 Backup: 取得失敗を保存できませんでした。');
                     throw $error;
                 }
-                $this->history->record($state, BackupHistory::captureError($error));
+                $this->history->record($state, $code, null, null, $blockerPath);
                 if (isset($captureOwner) && @lstat($directory . '/capture-owner.json') === false
                     && @lstat($directory . '/job.json') === false && @lstat($directory . '/capture-ready') === false) {
                     // The owner marker itself may have failed before any capture output existed.

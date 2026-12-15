@@ -37,6 +37,8 @@ final class LiveProgressScriptTest extends TestCase
             'online starts only after explicit acknowledgment' => ['online-requires-ack'],
             'the cancel form follows the confirmed state' => ['cancel-follows-state'],
             'the existing-pack row does not claim R2 is never read' => ['measurement-labels'],
+            'failed blocker renders cause label, relative path and remediation' => ['failed-blocker-renders-cause-and-path'],
+            'source preflight walks bounded slices and disables while backup is active' => ['source-preflight-walks-slices-and-disables-while-active'],
         ];
     }
 }

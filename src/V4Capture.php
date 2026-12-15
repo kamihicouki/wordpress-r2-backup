@@ -99,7 +99,7 @@ final class V4Capture
                     ++$seen;
                     if ($entry['type'] === 'symlink') { $this->assertSelectedLink($entry); }
                 }
-                if ($seen !== $summary['selected']) { throw new RuntimeException('A source entry disappeared during preflight.'); }
+                if ($seen !== $summary['selected']) { throw CaptureBlocker::withoutSource('A source entry disappeared during preflight.', 'capture_source_changed'); }
             }
             $this->filePhase = null;
             $summary['excluded'] = $summary['entries'] - $summary['selected'];
@@ -173,7 +173,7 @@ final class V4Capture
                             $this->addFileWork('Assembly', hrtime(true) - $started);
                             $this->appendFileRecord($filesystem, ['type' => 'part', 'content' => $content]);
                         }, $fileProgress);
-                        if (!hash_equals($saved['sha256'], $hash)) { throw new RuntimeException('Source file content changed after preflight.'); }
+                        if (!hash_equals($saved['sha256'], $hash)) { throw CaptureBlocker::withoutSource('Source file content changed after preflight.', 'capture_source_changed', $this->roots->policyPath($entry)); }
                         $this->appendFileRecord($filesystem, ['type' => 'end', 'sha256' => $hash]);
                         ++$counts['files']; $counts['fileBytes'] += $entry['stat']['size'];
                     } elseif ($entry['type'] === 'directory') {
@@ -197,10 +197,10 @@ final class V4Capture
                 foreach ($this->entries($observation, $fileProgress) as $entry) {
                     $saved = $this->savedEntry($entry);
                     if ($saved === null) { continue; }
-                    if ($entry['type'] === 'file' && !hash_equals($saved['sha256'], $this->readFile($entry, null, $fileProgress))) { throw new RuntimeException('Source file content changed during capture.'); }
+                    if ($entry['type'] === 'file' && !hash_equals($saved['sha256'], $this->readFile($entry, null, $fileProgress))) { throw CaptureBlocker::withoutSource('Source file content changed during capture.', 'capture_source_changed', $this->roots->policyPath($entry)); }
                     ++$seen;
                 }
-                if ($seen !== $this->summary['selected']) { throw new RuntimeException('A source entry disappeared during capture.'); }
+                if ($seen !== $this->summary['selected']) { throw CaptureBlocker::withoutSource('A source entry disappeared during capture.', 'capture_source_changed'); }
                 $this->measurements += ['filesFinalMs' => self::elapsedMs($phase), 'filesFinalEntries' => $seen];
                 $this->filePhase = null;
                 $store->verifyPending();
@@ -333,7 +333,7 @@ final class V4Capture
         yield from $this->roots->entries($this->maintenanceOwner, function (array $entry) use (&$summary, &$observed, $progress, $phase): array {
             $logical = $this->roots->policyPath($entry); $scoped = $entry['rootId'] . '/' . $entry['path'];
             $decision = $this->fileDecision($entry, $logical, $scoped, $progress, $phase);
-            if (!in_array($decision['action'], ['include', 'exclude'], true)) { throw new SourcePathReviewRequired('A source path requires an explicit inclusion decision.'); }
+            if (!in_array($decision['action'], ['include', 'exclude'], true)) { throw new SourcePathReviewRequired('A source path requires an explicit inclusion decision.', $logical); }
             if ($summary !== null) {
                 ++$summary['entries'];
                 $key = $decision['action'] . ':' . $decision['reason'];
@@ -386,7 +386,7 @@ final class V4Capture
         foreach ($this->entries($observation, $fileProgress, 'sharing-preflight') as $entry) {
             $saved = $this->savedEntry($entry);
             if ($saved === null || $entry['type'] !== 'file') { continue; }
-            if (!hash_equals($saved['sha256'], $this->readFile($entry, $remember, $fileProgress, 'sharing-preflight'))) { throw new RuntimeException('Source file changed during sharing preflight.'); }
+            if (!hash_equals($saved['sha256'], $this->readFile($entry, $remember, $fileProgress, 'sharing-preflight'))) { throw CaptureBlocker::withoutSource('Source file changed during sharing preflight.', 'capture_source_changed', $this->roots->policyPath($entry)); }
             ++$files; $fileBytes += $entry['stat']['size'];
         }
         $this->measurements += ['filesPrepassMs' => self::elapsedMs($started), 'filesPrepassFiles' => $files, 'filesPrepassBytes' => $fileBytes];
@@ -433,9 +433,9 @@ final class V4Capture
         if ($entry['type'] === 'file' && $decision['action'] === 'review' && $decision['reason'] === 'public_file_requires_review'
             && ($entry['stat']['nlink'] ?? 0) === 1 && ($entry['mode'] & 07000) === 0 && preg_match('/\.(?:txt|csv|json|xml|html?|md)$/i', $logical)) {
             $tail = '';
-            $this->readFile($entry, function (string $chunk) use (&$tail): void {
+            $this->readFile($entry, function (string $chunk) use (&$tail, $logical): void {
                 $text = $tail . $chunk;
-                if ($this->policy->containsPersonalData($text)) { throw new RuntimeException('A legacy public-text candidate requires an explicit inclusion decision.'); }
+                if ($this->policy->containsPersonalData($text)) { throw new SourcePathReviewRequired('A legacy public-text candidate requires an explicit inclusion decision.', $logical); }
                 $tail = substr($text, -512);
             }, $progress, $phase);
             return ['action' => 'include', 'reason' => 'no_text_candidate_detected'];
@@ -468,7 +468,7 @@ final class V4Capture
         $saved = $this->inventoryEntry(self::key($entry));
         if ($saved === null && !$entry['selected']) { return null; }
         $targetHash = isset($entry['target']) ? hash('sha256', $entry['target']) : null;
-        if ($saved === null || $saved['stat'] !== self::savedStat($entry) || $saved['type'] !== $entry['type'] || ($saved['targetSha256'] ?? null) !== $targetHash) { throw new RuntimeException('Source entry metadata changed during capture.'); }
+        if ($saved === null || $saved['stat'] !== self::savedStat($entry) || $saved['type'] !== $entry['type'] || ($saved['targetSha256'] ?? null) !== $targetHash) { throw CaptureBlocker::withoutSource('Source entry metadata changed during capture.', 'capture_source_changed', $this->roots->policyPath($entry)); }
         return $saved;
     }
 
@@ -489,7 +489,7 @@ final class V4Capture
         }
         if ($parts === []) { return; }
         $target = $this->inventoryEntry(hash('sha256', $entry['rootId'] . '/' . implode('/', $parts)));
-        if ($target === null || !$target['selected'] || !in_array($target['type'], ['file', 'directory'], true)) { throw new RuntimeException('A saved symbolic link targets an excluded source entry.'); }
+        if ($target === null || !$target['selected'] || !in_array($target['type'], ['file', 'directory'], true)) { throw CaptureBlocker::withoutSource('A saved symbolic link targets an excluded source entry.', 'capture_unsafe_symlink', $this->roots->policyPath($entry)); }
     }
 
     private function readFile(array $entry, ?callable $consume = null, ?callable $progress = null, string $phase = 'capture'): string
@@ -498,16 +498,16 @@ final class V4Capture
         try {
             FileSafety::assertNoLinks($entry['absolute']);
             $stream = @fopen($entry['absolute'], 'rb');
-            if ($stream === false) { throw new RuntimeException('Cannot read a source file.'); }
+            if ($stream === false) { throw CaptureBlocker::withoutSource('Cannot read a source file.', 'capture_unreadable_entry', $this->entryPath($entry)); }
             $hash = hash_init('sha256'); $size = 0; $nextProgress = 33554432; $lastProgress = time();
             $this->assertFileStat($entry, fstat($stream));
             while (!feof($stream)) {
                 $bytes = fread($stream, V4Format::MAX_CONTENT_BYTES);
-                if ($bytes === false || ($bytes === '' && !feof($stream))) { throw new RuntimeException('Cannot read a source file completely.'); }
+                if ($bytes === false || ($bytes === '' && !feof($stream))) { throw CaptureBlocker::withoutSource('Cannot read a source file completely.', 'capture_unreadable_entry', $this->entryPath($entry)); }
                 if ($bytes === '') { continue; }
-                if ($size === 0) { self::rejectAgeIdentity($bytes); }
+                if ($size === 0) { $this->rejectAgeIdentity($bytes, $entry); }
                 $size += strlen($bytes); $this->sizeLimit($size);
-                if ($size > $entry['stat']['size']) { throw new RuntimeException('A source file grew during capture.'); }
+                if ($size > $entry['stat']['size']) { throw CaptureBlocker::withoutSource('A source file grew during capture.', 'capture_source_changed', $this->entryPath($entry)); }
                 hash_update($hash, $bytes);
                 if ($consume !== null) {
                     $paused = hrtime(true);
@@ -521,7 +521,7 @@ final class V4Capture
                     $nextProgress = $size + 33554432; $lastProgress = time();
                 }
             }
-            if ($size !== $entry['stat']['size']) { throw new RuntimeException('A source file changed size during capture.'); }
+            if ($size !== $entry['stat']['size']) { throw CaptureBlocker::withoutSource('A source file changed size during capture.', 'capture_source_changed', $this->entryPath($entry)); }
             $this->assertFileStat($entry, fstat($stream));
             clearstatcache(true, $entry['absolute']);
             $this->assertFileStat($entry, @lstat($entry['absolute']));
@@ -534,16 +534,21 @@ final class V4Capture
 
     private function assertFileStat(array $entry, $actual): void
     {
-        if (!is_array($actual)) { throw new RuntimeException('Source file metadata is unavailable.'); }
+        if (!is_array($actual)) { throw CaptureBlocker::withoutSource('Source file metadata is unavailable.', 'capture_source_changed', $this->entryPath($entry)); }
         foreach ($entry['stat'] as $field => $value) {
-            if ($field === 'type') { if (($actual['mode'] & 0170000) !== $value) { throw new RuntimeException('Source file type changed.'); } }
-            elseif (!array_key_exists($field, $actual) || $actual[$field] !== $value) { throw new RuntimeException('Source file metadata changed while reading.'); }
+            if ($field === 'type') { if (($actual['mode'] & 0170000) !== $value) { throw CaptureBlocker::withoutSource('Source file type changed.', 'capture_source_changed', $this->entryPath($entry)); } }
+            elseif (!array_key_exists($field, $actual) || $actual[$field] !== $value) { throw CaptureBlocker::withoutSource('Source file metadata changed while reading.', 'capture_source_changed', $this->entryPath($entry)); }
         }
+    }
+
+    private function entryPath(array $entry): ?string
+    {
+        return isset($this->roots) ? $this->roots->policyPath($entry) : (is_string($entry['path'] ?? null) ? $entry['path'] : null);
     }
 
     private function sizeLimit(int $size): void
     {
-        if ($size > Manifest::MAX_RESTORED_BYTES) { throw new RuntimeException('V4 captured content exceeds its restored size limit.'); }
+        if ($size > Manifest::MAX_RESTORED_BYTES) { throw CaptureBlocker::withoutSource('V4 captured content exceeds its restored size limit.', 'capture_size_limit'); }
     }
 
     private static function key(array $entry): string { return hash('sha256', $entry['rootId'] . '/' . $entry['path']); }
@@ -556,24 +561,14 @@ final class V4Capture
         $this->addFileWork('Index', hrtime(true) - $started);
     }
 
-    private static function rejectAgeIdentity(string $prefix): void
+    private function rejectAgeIdentity(string $prefix, array $entry): void
     {
-        $offset = 0;
-        while (preg_match('/(?:\A|\n)(AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58})(?:\r?\n|\z)/', $prefix, $match, PREG_OFFSET_CAPTURE, $offset) === 1) {
-            $identity = strtolower($match[1][0]); $separator = strrpos($identity, '1'); $hrp = substr($identity, 0, $separator);
-            $values = [];
-            for ($i = 0; $i < strlen($hrp); ++$i) { $values[] = ord($hrp[$i]) >> 5; }
-            $values[] = 0;
-            for ($i = 0; $i < strlen($hrp); ++$i) { $values[] = ord($hrp[$i]) & 31; }
-            $alphabet = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
-            for ($i = $separator + 1; $i < strlen($identity); ++$i) { $values[] = strpos($alphabet, $identity[$i]); }
-            $checksum = 1; $generators = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
-            foreach ($values as $value) {
-                $top = $checksum >> 25; $checksum = (($checksum & 0x1ffffff) << 5) ^ $value;
-                for ($bit = 0; $bit < 5; ++$bit) { if (($top >> $bit) & 1) { $checksum ^= $generators[$bit]; } }
-            }
-            if ($checksum === 1) { throw new RuntimeException('An age private identity is inside a capture source. Move the private key outside every source root before capture.'); }
-            $offset = $match[1][1] + strlen($match[1][0]);
+        if (CaptureBlocker::containsAgeIdentity($prefix)) {
+            throw CaptureBlocker::withoutSource(
+                'An age private identity is inside a capture source. Move the private key outside every source root before capture.',
+                'capture_private_key_in_source',
+                $this->entryPath($entry)
+            );
         }
     }
 

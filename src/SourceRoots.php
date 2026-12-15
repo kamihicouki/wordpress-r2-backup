@@ -8,8 +8,8 @@ use RuntimeException;
 
 final class SourceRoots
 {
+    public const MAX_ENTRIES = 500000;
     private const MAX_ROOTS = 64;
-    private const MAX_ENTRIES = 500000;
     private array $roots = [];
     private array $identities = [];
     private string $maintenancePath;
@@ -26,7 +26,7 @@ final class SourceRoots
             if (!is_string($path)) { throw new RuntimeException('A source root must be an absolute filesystem path.'); }
             $path = self::existingPath($path);
             $stat = self::sourceStat($path);
-            if (!in_array($stat['type'], [0040000, 0100000], true)) { throw self::failure($path, 'A source root must be a regular file or directory.'); }
+            if (!in_array($stat['type'], [0040000, 0100000], true)) { throw self::failure($path, 'A source root must be a regular file or directory.', 'capture_special_entry'); }
             $covered = false;
             foreach ($selected as $existing => $prior) {
                 if ($existing === $path || ($prior['type'] === 0040000 && self::contains($existing, $path))) { $covered = true; break; }
@@ -89,6 +89,16 @@ final class SourceRoots
         return $entry['path'];
     }
 
+    public function displayPath(array $root, string $relative): string
+    {
+        $absolute = ($root['type'] ?? '') === 'file' || $relative === ''
+            ? $root['sourcePath']
+            : self::join($root['sourcePath'], $relative);
+        $fallback = ($root['type'] ?? '') === 'file' ? basename($root['sourcePath']) : $relative;
+        $logical = $this->policyPath(['absolute' => $absolute, 'path' => $fallback]);
+        return $logical !== '' && $logical[0] !== '/' ? $logical : ltrim($fallback, '/');
+    }
+
     public function descriptors(): array
     {
         return $this->roots;
@@ -101,7 +111,7 @@ final class SourceRoots
             $path = self::projectedPath($path);
             foreach ($this->roots as $root) {
                 if (self::contains($root['sourcePath'], $path) || self::contains($path, $root['sourcePath'])) {
-                    throw self::failure($path, 'A private location overlaps source root ' . $root['sourcePath'] . '.');
+                    throw self::failure($path, 'A private location overlaps source root ' . $root['sourcePath'] . '.', 'capture_private_overlap');
                 }
             }
         }
@@ -112,13 +122,15 @@ final class SourceRoots
     {
         $count = 0;
         foreach ($this->roots as $root) {
-            $stat = self::sourceStat($root['sourcePath']);
+            $rootDisplay = $root['type'] === 'file' ? basename($root['sourcePath']) : null;
+            $stat = self::sourceStat($root['sourcePath'], true, $rootDisplay);
             foreach ($this->identities[$root['id']] as $field => $value) {
-                if ($stat[$field] !== $value) { throw self::failure($root['sourcePath'], 'The source root changed after selection.'); }
+                if ($stat[$field] !== $value) { throw self::failure($root['sourcePath'], 'The source root changed after selection.', 'capture_source_changed', $rootDisplay); }
             }
             if ($root['type'] === 'file') {
                 $path = basename($root['sourcePath']);
-                self::safePath($path, $root['sourcePath']);
+                $display = $this->displayPath($root, $path);
+                self::safePath($path, $root['sourcePath'], $display);
                 if (!$this->ownedMaintenance($root['sourcePath'], $stat, $maintenanceOwner)) {
                     self::countEntry($count);
                     $entry = $this->selectedEntry($root, $path, $root['sourcePath'], $stat, $maintenanceOwner, $selection);
@@ -133,19 +145,21 @@ final class SourceRoots
     private function directoryEntries(array $root, string $relative, int &$count, ?array $owner, ?callable $selection): Generator
     {
         $directory = $relative === '' ? $root['sourcePath'] : self::join($root['sourcePath'], $relative);
+        $dirDisplay = $relative === '' ? null : $this->displayPath($root, $relative);
         FileSafety::assertNoLinks($directory);
-        $stat = self::sourceStat($directory);
-        if ($stat['type'] !== 0040000) { throw self::failure($directory, 'A source directory changed type.'); }
+        $stat = self::sourceStat($directory, true, $dirDisplay);
+        if ($stat['type'] !== 0040000) { throw self::failure($directory, 'A source directory changed type.', 'capture_source_changed', $dirDisplay); }
         try { $iterator = new \DirectoryIterator($directory); }
-        catch (\UnexpectedValueException $error) { throw self::failure($directory, 'Cannot read the source directory.'); }
+        catch (\UnexpectedValueException $error) { throw self::failure($directory, 'Cannot read the source directory.', 'capture_unreadable_entry', $dirDisplay); }
         foreach ($iterator as $item) {
             if ($item->isDot()) { continue; }
             $name = $item->getFilename();
             $path = $relative === '' ? $name : $relative . '/' . $name;
             $absolute = self::join($root['sourcePath'], $path);
-            self::safePath($path, $absolute);
+            $display = $this->displayPath($root, $path);
+            self::safePath($path, $absolute, $display);
             FileSafety::assertNoLinks($directory);
-            $stat = self::sourceStat($absolute, $selection === null);
+            $stat = self::sourceStat($absolute, $selection === null, $display);
             if ($this->ownedMaintenance($absolute, $stat, $owner)) { continue; }
             self::countEntry($count);
             $entry = $this->selectedEntry($root, $path, $absolute, $stat, $owner, $selection);
@@ -165,7 +179,7 @@ final class SourceRoots
         if (!is_array($decision) || !is_bool($decision['include'] ?? null) || !is_bool($decision['descend'] ?? null)
             || ($decision['descend'] && $type !== 'directory')) { throw new RuntimeException('Invalid source selection decision.'); }
         if (!$decision['include'] && !$decision['descend']) { return null; }
-        self::validateSourceStat($stat, $absolute);
+        self::validateSourceStat($stat, $absolute, $this->displayPath($root, $path));
         $entry = $this->entry($root, $path, $absolute, $stat, $owner);
         $entry['selected'] = $decision['include'];
         $entry['descend'] = $decision['descend'];
@@ -177,24 +191,24 @@ final class SourceRoots
         $type = $stat['type'] === 0040000 ? 'directory' : ($stat['type'] === 0100000 ? 'file' : 'symlink');
         $entry = ['rootId' => $root['id'], 'path' => $path, 'type' => $type,
             'mode' => $stat['mode'] & 0777, 'absolute' => $absolute, 'stat' => $stat];
-        if ($type === 'symlink') { $entry['target'] = $this->linkTarget($root, $path, $absolute, $owner); }
+        if ($type === 'symlink') { $entry['target'] = $this->linkTarget($root, $path, $absolute, $owner, $this->displayPath($root, $path)); }
         return $entry;
     }
 
-    private function linkTarget(array $root, string $path, string $absolute, ?array $owner): string
+    private function linkTarget(array $root, string $path, string $absolute, ?array $owner, ?string $display = null): string
     {
         $target = @readlink($absolute);
         if (!is_string($target) || $target === '' || strlen($target) > 4096 || !mb_check_encoding($target, 'UTF-8')
             || $target[0] === '/' || preg_match('/[\p{Cc}\\\\:]/u', $target)) {
-            throw self::failure($absolute, 'The symbolic link target must be a safe relative path.');
+            throw self::failure($absolute, 'The symbolic link target must be a safe relative path.', 'capture_unsafe_symlink', $display);
         }
         $parts = dirname($path) === '.' ? [] : explode('/', dirname($path));
         $components = explode('/', $target);
         foreach ($components as $index => $part) {
-            if (strlen($part) > 255) { throw self::failure($absolute, 'The symbolic link target has an unsafe component.'); }
+            if (strlen($part) > 255) { throw self::failure($absolute, 'The symbolic link target has an unsafe component.', 'capture_unsafe_symlink', $display); }
             if ($part === '' || $part === '.') { continue; }
             if ($part === '..') {
-                if ($parts === []) { throw self::failure($absolute, 'The symbolic link leaves its source root.'); }
+                if ($parts === []) { throw self::failure($absolute, 'The symbolic link leaves its source root.', 'capture_unsafe_symlink', $display); }
                 array_pop($parts);
             } else { $parts[] = $part; }
             $prefix = $parts === [] ? $root['sourcePath'] : self::join($root['sourcePath'], implode('/', $parts));
@@ -202,23 +216,26 @@ final class SourceRoots
                 FileSafety::assertNoLinks($prefix);
                 $prefixStat = self::sourceStat($prefix);
             } catch (RuntimeException $error) {
-                throw self::failure($absolute, 'The symbolic link target is unavailable or traverses an unsupported entry. ' . $error->getMessage());
+                throw self::failure($absolute, 'The symbolic link target is unavailable or traverses an unsupported entry. ' . $error->getMessage(), 'capture_unsafe_symlink', $display);
             }
             if ($index < count($components) - 1 && $prefixStat['type'] !== 0040000) {
-                throw self::failure($absolute, 'A symbolic link target ancestor is not a directory.');
+                throw self::failure($absolute, 'A symbolic link target ancestor is not a directory.', 'capture_unsafe_symlink', $display);
             }
         }
         $relative = implode('/', $parts);
-        if ($relative !== '') { self::safePath($relative, $absolute); }
+        if ($relative !== '') {
+            try { FileSafety::validateEntries([['path' => $relative, 'type' => 'file']]); }
+            catch (\InvalidArgumentException $error) { throw self::failure($absolute, $error->getMessage(), 'capture_unsafe_symlink', $display); }
+        }
         $resolved = $relative === '' ? $root['sourcePath'] : self::join($root['sourcePath'], $relative);
         try { FileSafety::assertNoLinks($resolved); }
-        catch (RuntimeException $error) { throw self::failure($absolute, 'The symbolic link target has a symbolic link ancestor or target.'); }
-        $stat = self::sourceStat($resolved);
+        catch (RuntimeException $error) { throw self::failure($absolute, 'The symbolic link target has a symbolic link ancestor or target.', 'capture_unsafe_symlink', $display); }
+        $stat = self::sourceStat($resolved, true, $display);
         if (!in_array($stat['type'], [0040000, 0100000], true) || $this->ownedMaintenance($resolved, $stat, $owner)) {
-            throw self::failure($absolute, 'The symbolic link target is not a saved regular file or directory.');
+            throw self::failure($absolute, 'The symbolic link target is not a saved regular file or directory.', 'capture_unsafe_symlink', $display);
         }
         if (substr($target, -1) === '/' && $stat['type'] !== 0040000) {
-            throw self::failure($absolute, 'A symbolic link target ending in a slash must be a directory.');
+            throw self::failure($absolute, 'A symbolic link target ending in a slash must be a directory.', 'capture_unsafe_symlink', $display);
         }
         return $target;
     }
@@ -228,15 +245,15 @@ final class SourceRoots
         if ($path !== $this->maintenancePath || $owner === null || $stat['type'] !== 0100000
             || $stat['dev'] !== ($owner['dev'] ?? null) || $stat['ino'] !== ($owner['ino'] ?? null) || $stat['size'] > 512) { return false; }
         $stream = @fopen($path, 'rb');
-        if ($stream === false) { throw self::failure($path, 'Cannot verify maintenance ownership.'); }
+        if ($stream === false) { throw self::failure($path, 'Cannot verify maintenance ownership.', 'capture_unreadable_entry', '.maintenance'); }
         try {
             $opened = fstat($stream);
             if ($opened === false || $opened['dev'] !== $stat['dev'] || $opened['ino'] !== $stat['ino']) {
-                throw self::failure($path, 'The maintenance file changed during ownership verification.');
+                throw self::failure($path, 'The maintenance file changed during ownership verification.', 'capture_source_changed', '.maintenance');
             }
             $body = stream_get_contents($stream, 513);
         } finally { fclose($stream); }
-        if (!is_string($body)) { throw self::failure($path, 'Cannot read maintenance ownership.'); }
+        if (!is_string($body)) { throw self::failure($path, 'Cannot read maintenance ownership.', 'capture_unreadable_entry', '.maintenance'); }
         if (isset($owner['token'])) {
             return is_string($owner['token']) && preg_match('~\A<\?php \$upgrading = [0-9]+; /\* wrb-([a-f0-9]{32}) \*/\z~D', $body, $match) === 1
                 && hash_equals($owner['token'], $match[1]);
@@ -244,24 +261,24 @@ final class SourceRoots
         return isset($owner['sha256']) && is_string($owner['sha256']) && hash_equals($owner['sha256'], hash('sha256', $body));
     }
 
-    private static function sourceStat(string $path, bool $validate = true): array
+    private static function sourceStat(string $path, bool $validate = true, ?string $display = null): array
     {
         clearstatcache(true, $path);
         $stat = @lstat($path);
-        if ($stat === false) { throw self::failure($path, 'Cannot inspect the source entry.'); }
+        if ($stat === false) { throw self::failure($path, 'Cannot inspect the source entry.', 'capture_unreadable_entry', $display); }
         $type = $stat['mode'] & 0170000;
         $result = [];
         foreach (['dev', 'ino', 'mode', 'nlink', 'uid', 'gid', 'size', 'mtime', 'ctime'] as $field) { $result[$field] = $stat[$field]; }
         $result['type'] = $type;
-        if ($validate) { self::validateSourceStat($result, $path); }
+        if ($validate) { self::validateSourceStat($result, $path, $display); }
         return $result;
     }
 
-    private static function validateSourceStat(array $stat, string $path): void
+    private static function validateSourceStat(array $stat, string $path, ?string $display = null): void
     {
-        if (!in_array($stat['type'], [0040000, 0100000, 0120000], true)) { throw self::failure($path, 'Special filesystem entries are unsupported.'); }
-        if (($stat['mode'] & 07000) !== 0) { throw self::failure($path, 'Setuid, setgid and sticky modes are unsupported.'); }
-        if ($stat['type'] !== 0040000 && $stat['nlink'] !== 1) { throw self::failure($path, 'Hard-linked source entries are unsupported.'); }
+        if (!in_array($stat['type'], [0040000, 0100000, 0120000], true)) { throw self::failure($path, 'Special filesystem entries are unsupported.', 'capture_special_entry', $display); }
+        if (($stat['mode'] & 07000) !== 0) { throw self::failure($path, 'Setuid, setgid and sticky modes are unsupported.', 'capture_special_entry', $display); }
+        if ($stat['type'] !== 0040000 && $stat['nlink'] !== 1) { throw self::failure($path, 'Hard-linked source entries are unsupported.', 'capture_hardlink', $display); }
     }
 
     private static function existingPath(string $path): string
@@ -269,7 +286,7 @@ final class SourceRoots
         self::absolutePath($path);
         clearstatcache(true, $path);
         $resolved = realpath($path);
-        if ($resolved === false) { throw self::failure($path, 'The selected source does not exist.'); }
+        if ($resolved === false) { throw self::failure($path, 'The selected source does not exist.', 'capture_unreadable_entry'); }
         FileSafety::assertNoLinks($resolved);
         return $resolved;
     }
@@ -286,7 +303,7 @@ final class SourceRoots
             $stat = @lstat($candidate);
             if ($stat !== false) {
                 $actual = realpath($candidate);
-                if ($actual === false) { throw self::failure($candidate, 'Cannot resolve the private location.'); }
+                if ($actual === false) { throw self::failure($candidate, 'Cannot resolve the private location.', 'capture_unreadable_entry'); }
                 $resolved = $actual;
             } else { $resolved = $candidate; }
         }
@@ -296,14 +313,19 @@ final class SourceRoots
     private static function absolutePath(string $path): void
     {
         if ($path === '' || $path[0] !== '/' || strpos($path, "\0") !== false || strpos($path, '\\') !== false) {
-            throw self::failure($path, 'Expected an absolute filesystem path.');
+            throw self::failure($path, 'Expected an absolute filesystem path.', 'capture_unsafe_path');
         }
     }
 
-    private static function safePath(string $path, string $absolute): void
+    private static function safePath(string $path, string $absolute, ?string $display = null): void
     {
         try { FileSafety::validateEntries([['path' => $path, 'type' => 'file']]); }
-        catch (\InvalidArgumentException $error) { throw self::failure($absolute, $error->getMessage()); }
+        catch (\InvalidArgumentException $error) {
+            $code = in_array($error->getMessage(), ['Normalized path collision.', 'Duplicate path.', 'A file cannot contain another entry.'], true)
+                ? 'capture_path_collision'
+                : 'capture_unsafe_path';
+            throw self::failure($absolute, $error->getMessage(), $code, $display);
+        }
     }
 
     private static function contains(string $parent, string $path): bool
@@ -318,11 +340,13 @@ final class SourceRoots
 
     private static function countEntry(int &$count): void
     {
-        if (++$count > self::MAX_ENTRIES) { throw new RuntimeException('The source contains more than 500000 entries.'); }
+        if (++$count > self::MAX_ENTRIES) {
+            throw CaptureBlocker::withoutSource('The source contains more than 500000 entries.', 'capture_entry_limit');
+        }
     }
 
-    private static function failure(string $path, string $reason): RuntimeException
+    private static function failure(string $path, string $reason, string $code = 'capture_failed', ?string $display = null): RuntimeException
     {
-        return new RuntimeException($reason . ' Source: ' . $path);
+        return CaptureBlocker::forSource($path, $reason, $code, $display);
     }
 }

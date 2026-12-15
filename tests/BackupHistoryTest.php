@@ -4,6 +4,8 @@ namespace WordPressR2Backup\Tests;
 
 use PHPUnit\Framework\TestCase;
 use WordPressR2Backup\BackupHistory;
+use WordPressR2Backup\CaptureBlocker;
+use WordPressR2Backup\SourceRoots;
 use WordPressR2Backup\R2TransportException;
 use WordPressR2Backup\SourcePathCollision;
 use WordPressR2Backup\SourcePathReviewRequired;
@@ -152,5 +154,49 @@ final class BackupHistoryTest extends TestCase
         self::assertSame('unknown', $history->latest()['source']);
         self::assertNull($history->latest()['settings']);
         self::assertSame('resumed', $history->latest()['events'][0]['code']);
+    }
+
+    public function testCaptureBlockerStoresBackwardCompatibleRetryCodeAndSanitizesRelativePath(): void
+    {
+        $site = Fixture::temp() . '/rfw';
+        mkdir($site, 0700, true);
+        Fixture::write($site, 'wp-content/plugins/simple-content-search/.agent/workflows/conductor:newTrack.md', "# workflow\n");
+        $roots = SourceRoots::fromWordPress($site);
+        $caught = null;
+        try {
+            iterator_to_array($roots->entries());
+        } catch (\Throwable $error) {
+            $caught = $error;
+        }
+        self::assertInstanceOf(CaptureBlocker::class, $caught);
+        $classified = CaptureBlocker::fromThrowable($caught);
+        self::assertSame('capture_unsafe_path', $classified['code']);
+        self::assertSame('wp-content/plugins/simple-content-search/.agent/workflows/conductor:newTrack.md', $classified['path']);
+
+        $workspace = Fixture::temp();
+        $history = new BackupHistory($workspace);
+        $state = $this->state('e', 'failed');
+        $history->record($state, $classified['code'], null, null, $classified['path']);
+
+        $raw = json_decode((string) file_get_contents($workspace . '/backup-history.json'), true, 16, JSON_THROW_ON_ERROR);
+        self::assertSame('capture_failed', $raw['runs'][0]['events'][0]['code'], 'older releases must recognize the base event code');
+        self::assertSame('capture_unsafe_path', $raw['runs'][0]['events'][0]['retry']);
+        self::assertSame('wp-content/plugins/simple-content-search/.agent/workflows/conductor:newTrack.md', $raw['runs'][0]['events'][0]['blockerPath']);
+
+        $latest = $history->latest();
+        self::assertSame('capture_unsafe_path', $latest['events'][0]['code']);
+        self::assertStringContainsString('使用できない文字', $latest['events'][0]['message']);
+        self::assertSame('wp-content/plugins/simple-content-search/.agent/workflows/conductor:newTrack.md', $latest['events'][0]['blockerPath']);
+
+        // Unsafe absolute or parent-traversal paths must never be stored in backup-history.json
+        foreach (['/home/PRIVATE_ABS/file.php', '../PRIVATE_PARENT/file.php', '\\PRIVATE_WIN\\file.php'] as $index => $unsafePath) {
+            $badState = $this->state((string) $index, 'failed');
+            $history->record($badState, 'capture_unsafe_path', null, null, $unsafePath);
+            self::assertArrayNotHasKey('blockerPath', $history->find($badState['id'])['events'][0]);
+        }
+        $savedText = (string) file_get_contents($workspace . '/backup-history.json');
+        foreach (['PRIVATE_ABS', 'PRIVATE_PARENT', 'PRIVATE_WIN', $site] as $forbidden) {
+            self::assertStringNotContainsString($forbidden, $savedText);
+        }
     }
 }
