@@ -97,9 +97,40 @@ final class V4ContentIndexTest extends TestCase
     {
         $repository = new V4IndexRepository(); $pack = self::descriptor(); $repository->objects[$pack['object']['key']] = $pack['object'];
         $directory = Fixture::temp();
-        try { V4ContentIndex::openOrCreate($directory, self::scope(), $repository); self::fail('Stored packs require recovery.'); }
-        catch (\RuntimeException $error) { self::assertStringContainsString('Rebuild', $error->getMessage()); }
+        for ($attempt = 0; $attempt < 2; ++$attempt) {
+            try { V4ContentIndex::openOrCreate($directory, self::scope(), $repository); self::fail('Stored packs require recovery.'); }
+            catch (\RuntimeException $error) { self::assertStringContainsString('stored packs', $error->getMessage()); }
+        }
         self::assertFileDoesNotExist($directory . '/scope.json');
+    }
+
+    public function testForwardOnlyBootstrapInitializesAcrossPreSharingPacksAndPriorEmptyLock(): void
+    {
+        $repository = new V4IndexRepository();
+        $unindexed = self::descriptor('pre-sharing');
+        $repository->objects[$unindexed['object']['key']] = $unindexed['object'];
+        $directory = Fixture::temp();
+        try { V4ContentIndex::openOrCreate($directory, self::scope(), $repository); self::fail('Default openOrCreate must reject stored packs.'); }
+        catch (\RuntimeException $error) { self::assertStringContainsString('stored packs', $error->getMessage()); }
+        self::assertFileExists($directory . '/unit.lock');
+        file_put_contents($directory . '/unit.lock', 'unexpected');
+        try { V4ContentIndex::openOrCreate($directory, self::scope(), $repository, true); self::fail('Non-empty lock file must fail.'); }
+        catch (\RuntimeException $error) { self::assertStringContainsString('not empty', $error->getMessage()); }
+        file_put_contents($directory . '/unit.lock', '');
+        chmod($directory . '/unit.lock', 0600);
+        $index = V4ContentIndex::openOrCreate($directory, self::scope(), $repository, true);
+        self::assertFileExists($directory . '/scope.json');
+        $reopened = V4ContentIndex::openOrCreate($directory, self::scope(), $repository);
+        self::assertSame($index->identity(), $reopened->identity());
+        $fresh = self::descriptor('indexed-after-enable');
+        $repository->objects[$fresh['object']['key']] = $fresh['object'];
+        $reopened->withLock(function () use ($reopened, $unindexed, $fresh): void {
+            self::assertNull($reopened->lookup($unindexed['members'][0]['id']));
+            $reopened->markMissing([$unindexed['object']['key']]);
+            $reopened->recordCandidate($fresh, hash('sha256', 'roots'));
+            $reopened->markReady($fresh['object']);
+            self::assertSame($fresh, $reopened->lookup($fresh['members'][0]['id'])['descriptor']);
+        });
     }
 
     public function testLegacyFilesAndOtherScopesDoNotPreventInitialization(): void

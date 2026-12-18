@@ -158,4 +158,123 @@ SCRIPT;
         self::assertSame(['enabled' => false, 'directory' => ''], $result['disabled']);
         self::assertSame(['enabled' => true, 'directory' => '/private-owner/index'], $result['enabled']);
     }
+
+    public function testForwardOnlySharingBootstrapsOverUnindexedPacksAndStopsAfterActiveIndexLoss(): void
+    {
+        $base = dirname(__DIR__) . '/.sharing-bootstrap-' . bin2hex(random_bytes(4));
+        mkdir($base, 0700);
+        $site = $base . '/site'; $workspace = $base . '/workspace'; $indexDir = $base . '/index'; $objects = $base . '/objects';
+        foreach ([$site, $workspace, $indexDir, $objects] as $dir) { mkdir($dir, 0700); }
+        $script = <<<'SCRIPT'
+namespace {
+    function wp_cache_delete($key, $group = '') { unset($GLOBALS['cache'][$key]); return true; }
+}
+namespace WordPressR2Backup {
+    function get_option($key, $default = null) { return $GLOBALS['store'][$key] ?? $default; }
+    function update_option($key, $value, $autoload = false) { $GLOBALS['store'][$key] = $value; return true; }
+    function home_url($path = '/') { return 'https://fixture.invalid' . $path; }
+    function wp_salt($scheme = 'auth') { return 'fixture-auth-salt'; }
+    require AUTOLOAD;
+    require TRANSPORT;
+    define('ABSPATH', SITE . '/');
+    $GLOBALS['store'] = ['wrb_live_workspace_token' => str_repeat('e', 64)];
+    $GLOBALS['wpdb'] = new class {
+        public $options = 'wp_options';
+        public $prefix = 'wp_';
+        public $last_error = '';
+        public function suppress_errors($value = true) { return false; }
+        public function prepare($sql, ...$parameters) { return $sql; }
+        public function get_var($sql) { return $GLOBALS['store']['wrb_live_workspace_token']; }
+    };
+    $keys = [
+        'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p',
+        'age1z3s62762ja22h2m03g222222222222222222222222222222222q73853w',
+    ];
+    $recipients = array_column(\WordPressR2Backup\Tests\Fixture::keys(), 'public');
+    $settings = LiveSettings::validate([
+        'accountId' => str_repeat('a', 32), 'bucket' => 'backup-test',
+        'accessKeyId' => str_repeat('B', 32), 'secretAccessKey' => str_repeat('c', 64),
+        'recipients' => $recipients, 'retentionDays' => 30,
+        'sharing' => ['enabled' => true, 'directory' => INDEX_DIR],
+    ]);
+    $connection = array_intersect_key($settings, array_flip(['accountId', 'bucket', 'accessKeyId', 'secretAccessKey', 'unitId']));
+    $repository = new DirectR2Repository($connection, new \WordPressR2Backup\Tests\MemoryR2Transport(OBJECTS));
+    $scope = $repository->storageScope() + ['keySetId' => Manifest::keySetId($recipients), 'encoding' => V4Format::ENCODING];
+    $scopeId = V4Format::scopeId($scope);
+    // Simulate a pre-sharing pack already stored in R2 plus a leftover 0-byte unit.lock from v0.7.4.
+    $preCipher = WORKSPACE . '/pre.age';
+    file_put_contents($preCipher, "age-encryption.org/v1\npre-sharing-ciphertext");
+    chmod($preCipher, 0600);
+    $repository->putNew(V4Format::packKey($scopeId), $preCipher);
+    unlink($preCipher);
+    $scopedPath = INDEX_DIR . '/' . $scopeId;
+    mkdir($scopedPath, 0700);
+    file_put_contents($scopedPath . '/unit.lock', '');
+    chmod($scopedPath . '/unit.lock', 0600);
+    $backup = new LiveBackup($settings, $repository);
+    $open = new \ReflectionMethod(LiveBackup::class, 'contentIndex');
+    if (\PHP_VERSION_ID < 80100) { $open->setAccessible(true); }
+    $first = $open->invoke($backup, WORKSPACE);
+    $firstId = $first->identity()['indexId'];
+    $recorded = LiveSettings::knownSharingIndexId($scopeId);
+    // Simulate total loss of the local index directory after sharing was active.
+    $remove = static function (string $dir) use (&$remove): void {
+        foreach (scandir($dir) as $entry) {
+            if ($entry === '.' || $entry === '..') { continue; }
+            $p = $dir . '/' . $entry;
+            is_dir($p) ? $remove($p) : unlink($p);
+        }
+        rmdir($dir);
+    };
+    $remove($scopedPath);
+    $lostError = null;
+    try { $open->invoke($backup, WORKSPACE); }
+    catch (\RuntimeException $error) { $lostError = $error->getMessage(); }
+    $recreatedOnLoss = file_exists($scopedPath . '/scope.json');
+    // Explicit disable clears the tracked index so re-enabling on a clean directory can start a new forward-only index.
+    LiveSettings::clearSharingIndexId($scopeId);
+    $second = $open->invoke($backup, WORKSPACE);
+    $secondId = $second->identity()['indexId'];
+    $remove($scopedPath);
+    $remove($backup->workspace());
+    \WordPressR2Backup\Tests\Fixture::cleanup();
+    echo json_encode(compact('firstId', 'recorded', 'lostError', 'recreatedOnLoss', 'secondId'), JSON_THROW_ON_ERROR);
+}
+SCRIPT;
+        $script = str_replace(
+            ['AUTOLOAD', 'TRANSPORT', 'SITE', 'WORKSPACE', 'INDEX_DIR', 'OBJECTS'],
+            [
+                var_export(dirname(__DIR__) . '/vendor/autoload.php', true),
+                var_export(__DIR__ . '/MemoryR2Transport.php', true),
+                var_export($site, true),
+                var_export($workspace, true),
+                var_export($indexDir, true),
+                var_export($objects, true),
+            ],
+            $script
+        );
+        try {
+            $process = proc_open([PHP_BINARY, '-r', $script], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            $output = stream_get_contents($pipes[1]); $error = stream_get_contents($pipes[2]); fclose($pipes[1]); fclose($pipes[2]);
+            self::assertSame(0, proc_close($process), $error . "
+" . $output);
+            $result = json_decode($output, true, 32, JSON_THROW_ON_ERROR);
+            self::assertSame($result['firstId'], $result['recorded']);
+            self::assertNotNull($result['lostError']);
+            self::assertStringContainsString('stored packs', $result['lostError']);
+            self::assertFalse($result['recreatedOnLoss']);
+            self::assertNotSame($result['firstId'], $result['secondId']);
+        } finally {
+            $cleanup = static function (string $dir) use (&$cleanup): void {
+                if (!is_dir($dir)) { return; }
+                foreach (scandir($dir) as $entry) {
+                    if ($entry === '.' || $entry === '..') { continue; }
+                    $p = $dir . '/' . $entry;
+                    is_dir($p) ? $cleanup($p) : @unlink($p);
+                }
+                @rmdir($dir);
+            };
+            $cleanup($base);
+        }
+    }
 }

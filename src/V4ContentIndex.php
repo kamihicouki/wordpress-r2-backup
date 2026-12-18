@@ -31,26 +31,40 @@ final class V4ContentIndex
         $this->repository = $repository;
     }
 
-    public static function openOrCreate(string $privateDirectory, array $scope, $repository): self
+    public static function openOrCreate(string $privateDirectory, array $scope, $repository, bool $allowExistingPacks = false): self
     {
         $index = new self($privateDirectory, $scope, $repository);
-        $empty = scandir($privateDirectory) === ['.', '..'];
+        $uninitialized = self::isUninitializedDirectory($privateDirectory);
         if (@lstat($privateDirectory . '/scope.json') !== false) { $index->load('ready'); }
-        elseif (!$empty) { throw new RuntimeException('Index missing or directory is not empty. Rebuild the index or explicitly disable sharing.'); }
-        $index->lock(function () use ($index, $empty): void {
+        elseif (!$uninitialized) { throw new RuntimeException('Index missing or directory is not empty. Rebuild the index or explicitly disable sharing.'); }
+        $index->lock(function () use ($index, $allowExistingPacks): void {
             if (@lstat($index->directory . '/scope.json') === false) {
-                if (!$empty || scandir($index->directory) !== ['.', '..', 'unit.lock']) {
+                if (!self::isUninitializedDirectory($index->directory)) {
                     throw new RuntimeException('Index missing or directory is not empty. Rebuild the index or explicitly disable sharing.');
                 }
                 foreach ($index->repository->listPackObjects($index->scopeId) as $receipt) {
                     V4Format::validateReceipt($receipt);
                     if (!str_starts_with($receipt['key'], 'packs/' . $index->scopeId . '/')) { throw new RuntimeException('Repository returned a pack outside the index scope.'); }
-                    throw new RuntimeException('Index missing for stored packs. Rebuild the index or explicitly disable sharing.');
+                    if (!$allowExistingPacks) {
+                        throw new RuntimeException('Index missing for stored packs. Rebuild the index or explicitly disable sharing.');
+                    }
+                    break;
                 }
                 $index->initialize('ready');
             } else { $index->load('ready'); }
         });
         return $index;
+    }
+
+    private static function isUninitializedDirectory(string $directory): bool
+    {
+        $entries = scandir($directory);
+        if ($entries === ['.', '..']) { return true; }
+        if ($entries !== ['.', '..', 'unit.lock']) { return false; }
+        $lock = $directory . '/unit.lock';
+        FileSafety::assertRegularFile($lock);
+        clearstatcache(true, $lock);
+        return (fileperms($lock) & 0777) === 0600 && filesize($lock) === 0;
     }
 
     public function identity(): array

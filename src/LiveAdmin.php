@@ -76,7 +76,7 @@ final class LiveAdmin
         try {
             $dispatch = static function () use ($command, &$query, &$notice): void {
             // The mutable settings and job state must be authoritative after acquiring operation.lock.
-            if (function_exists('wp_cache_delete')) { wp_cache_delete(LiveSettings::OPTION, 'options'); wp_cache_delete(LiveSettings::POLICY_DRAFT, 'options'); wp_cache_delete('wrb_live_operation', 'options'); wp_cache_delete('notoptions', 'options'); }
+            if (function_exists('wp_cache_delete')) { wp_cache_delete(LiveSettings::OPTION, 'options'); wp_cache_delete(LiveSettings::POLICY_DRAFT, 'options'); wp_cache_delete(LiveSettings::SHARING_INDEX_STATE, 'options'); wp_cache_delete('wrb_live_operation', 'options'); wp_cache_delete('notoptions', 'options'); }
             $settings = LiveSettings::load();
             $state = get_option('wrb_live_operation', null);
             if ($state !== null && !is_array($state)) { throw new \RuntimeException('バックアップの実行状態を確認できません。'); }
@@ -117,8 +117,18 @@ final class LiveAdmin
                 $settings['retentionDays'] = self::post('retentionDays', 4);
                 LiveSettings::save(LiveSettings::validate($settings, $settings)); $notice = '保存期間を保存しました。';
             } elseif ($command === 'sharing') {
+                $wasEnabled = !empty($settings['sharing']['enabled']);
                 $settings['sharing'] = self::sharingInput();
-                LiveSettings::save(LiveSettings::validate($settings, $settings)); $notice = '保存容量の節約設定を保存しました。次のバックアップから適用します。';
+                $validated = LiveSettings::validate($settings, $settings);
+                LiveSettings::save($validated);
+                if ($wasEnabled && empty($validated['sharing']['enabled'])) {
+                    LiveSettings::clearSharingIndexId(V4Format::scopeId([
+                        'accountId' => $validated['accountId'], 'bucket' => $validated['bucket'],
+                        'unitId' => $validated['unitId'], 'keySetId' => Manifest::keySetId($validated['recipients']),
+                        'encoding' => V4Format::ENCODING,
+                    ]));
+                }
+                $notice = '保存容量の節約設定を保存しました。次のバックアップから適用します。';
             } elseif ($command === 'test') {
                 (new LiveBackup($settings))->connectionTest(); $settings['connectionVerified'] = true; LiveSettings::save($settings); $notice = 'R2への保存・読み戻し・確認データの削除が成功しました。';
             } elseif ($command === 'issue') { self::issue($settings); $notice = '2名分の確認用暗号文を作成しました。手元で復号してください。'; }

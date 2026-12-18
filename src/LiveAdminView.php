@@ -435,7 +435,7 @@ final class LiveAdminView
         $sharing = $settings['sharing'] ?? ['enabled' => false, 'directory' => ''];
         echo '<section class="wrb-panel"><h2>保存容量を節約（世代間共有）</h2><p>2回目以降のバックアップで、前回までと同じ内容をR2へ送り直さず再利用します。更新がほとんどないサイトほど、追加のアップロード量とR2の保存容量を減らせます（所要時間の短縮は保証しません）。</p>';
         LiveAdmin::form('sharing'); echo '<fieldset' . ($busy ? ' disabled' : '') . '><legend class="screen-reader-text">保存容量の節約設定</legend><p><label for="wrb-sharing-enabled"><input id="wrb-sharing-enabled" name="sharingEnabled" type="checkbox" value="1"' . (!empty($sharing['enabled']) ? ' checked' : '') . ' aria-describedby="wrb-sharing-help"> 保存容量を節約する</label></p>';
-        echo '<p id="wrb-sharing-help">チェックして保存するだけで使えます。保存先と公開鍵が同じバックアップの間だけで再利用し、保存する範囲は広がりません。内容の照合に使う記録（索引）は、このサーバーの非公開領域へ自動で作ります。安全な場所を自動で選べない場合は、理由を表示して有効にしません。</p>';
+        echo '<p id="wrb-sharing-help">チェックして保存するだけで使えます。保存先と公開鍵が同じバックアップの間だけで再利用し、保存する範囲は広がりません。既存の世代がある状態で有効にした場合は、次のバックアップから索引を作成し、その後の世代で再利用します。内容の照合に使う記録（索引）は、このサーバーの非公開領域へ自動で作ります。安全な場所を自動で選べない場合は、理由を表示して有効にしません。</p>';
         echo '<details' . ($sharing['directory'] !== '' ? ' open' : '') . '><summary>索引の保存場所（通常は変更不要）</summary><p><label for="wrb-sharing-directory">索引の専用ディレクトリ（空欄なら安全な場所を自動選択）</label><br><input id="wrb-sharing-directory" name="sharingDirectory" type="text" class="large-text code" maxlength="4096" value="' . esc_attr($sharing['directory']) . '" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-describedby="wrb-sharing-help"></p>';
         echo '<p class="description">自動選択できない場合や、保存場所を指定したい場合だけ、サイトと一時領域の外にある所有者専用の永続ディレクトリを絶対パスで入力します。索引が失われると、取得を止めて案内します。復旧自体に索引は不要です。</p></details>';
         echo '<p>無効にしても、保存済み世代は削除しません。保存範囲と除外設定も変わりません。</p>';
