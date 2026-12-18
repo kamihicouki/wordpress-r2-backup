@@ -61,8 +61,20 @@ final class LiveBackup
         $this->sourceRoots($directory)->verifyPrivateLocations([$base]);
         if (@lstat($base) === false && !@mkdir($base, 0700)) { throw new \RuntimeException('重複索引の専用領域を作成できません。親ディレクトリを確認してください。'); }
         FileSafety::privateDirectory($base);
-        $path = FileSafety::createPrivateDirectory($base . '/' . V4Format::scopeId($this->v4Scope()));
-        return V4ContentIndex::openOrCreate($path, $this->v4Scope(), $this->repository);
+        $scope = $this->v4Scope();
+        $scopeId = V4Format::scopeId($scope);
+        $path = FileSafety::createPrivateDirectory($base . '/' . $scopeId);
+        $knownIndexId = LiveSettings::knownSharingIndexId($scopeId);
+        $hasHeader = @lstat($path . '/scope.json') !== false;
+        if (!$hasHeader && $knownIndexId !== null) {
+            throw new \RuntimeException('Index missing for stored packs. Rebuild the index or explicitly disable sharing.');
+        }
+        $index = V4ContentIndex::openOrCreate($path, $scope, $this->repository, !$hasHeader && $knownIndexId === null);
+        $currentIndexId = $index->identity()['indexId'];
+        if ($knownIndexId !== $currentIndexId) {
+            LiveSettings::recordSharingIndexId($scopeId, $currentIndexId);
+        }
+        return $index;
     }
 
     private function sharingDigest(): string

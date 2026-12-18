@@ -6,6 +6,7 @@ final class LiveSettings
 {
     public const OPTION = 'wrb_live_config';
     public const POLICY_DRAFT = 'wrb_live_policy_draft';
+    public const SHARING_INDEX_STATE = 'wrb_live_sharing_index';
 
     public static function seal(array $data, string $key): string
     {
@@ -84,6 +85,74 @@ final class LiveSettings
             throw new \InvalidArgumentException('索引の保存先は、サイト外の永続的な専用ディレクトリを絶対パスで指定してください。');
         }
         return ['enabled' => $sharing['enabled'], 'directory' => $directory];
+    }
+
+    public static function knownSharingIndexId(string $scopeId): ?string
+    {
+        self::assertHexDigest($scopeId);
+        $map = self::loadSharingIndexMap();
+        return $map[$scopeId] ?? null;
+    }
+
+    public static function recordSharingIndexId(string $scopeId, string $indexId): void
+    {
+        self::assertHexDigest($scopeId);
+        self::assertHexDigest($indexId);
+        $map = self::loadSharingIndexMap();
+        if (($map[$scopeId] ?? null) === $indexId) { return; }
+        if (!isset($map[$scopeId]) && count($map) >= 64) {
+            $first = array_key_first($map);
+            if ($first !== null) { unset($map[$first]); }
+        }
+        $map[$scopeId] = $indexId;
+        self::saveSharingIndexMap($map);
+    }
+
+    public static function clearSharingIndexId(string $scopeId): void
+    {
+        self::assertHexDigest($scopeId);
+        $map = self::loadSharingIndexMap();
+        if (!array_key_exists($scopeId, $map)) { return; }
+        unset($map[$scopeId]);
+        self::saveSharingIndexMap($map);
+    }
+
+    private static function loadSharingIndexMap(): array
+    {
+        if (function_exists('wp_cache_delete')) {
+            wp_cache_delete(self::SHARING_INDEX_STATE, 'options');
+            wp_cache_delete('notoptions', 'options');
+        }
+        $value = get_option(self::SHARING_INDEX_STATE, []);
+        if (!is_array($value) || count($value) > 64) {
+            throw new \RuntimeException('重複索引の状態記録を検証できません。');
+        }
+        foreach ($value as $scope => $indexId) {
+            if (!is_string($scope) || !preg_match('/\A[a-f0-9]{64}\z/D', $scope)
+                || !is_string($indexId) || !preg_match('/\A[a-f0-9]{64}\z/D', $indexId)) {
+                throw new \RuntimeException('重複索引の状態記録を検証できません。');
+            }
+        }
+        return $value;
+    }
+
+    private static function saveSharingIndexMap(array $map): void
+    {
+        update_option(self::SHARING_INDEX_STATE, $map, false);
+        if (function_exists('wp_cache_delete')) {
+            wp_cache_delete(self::SHARING_INDEX_STATE, 'options');
+            wp_cache_delete('notoptions', 'options');
+        }
+        if (get_option(self::SHARING_INDEX_STATE, []) !== $map) {
+            throw new \RuntimeException('重複索引の状態記録を保存できません。');
+        }
+    }
+
+    private static function assertHexDigest(string $value): void
+    {
+        if (!preg_match('/\A[a-f0-9]{64}\z/D', $value)) {
+            throw new \InvalidArgumentException('重複索引の識別子が不正です。');
+        }
     }
 
     /**
