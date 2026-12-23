@@ -14,6 +14,16 @@ final class BackupHistory
         'schedule_low_space' => 'schedule_skipped',
         'capture_low_space' => 'capture_failed',
         'capture_storage_wait' => 'capture_failed',
+        'capture_unsafe_path' => 'capture_failed',
+        'capture_unsafe_symlink' => 'capture_failed',
+        'capture_hardlink' => 'capture_failed',
+        'capture_special_entry' => 'capture_failed',
+        'capture_unreadable_entry' => 'capture_failed',
+        'capture_entry_limit' => 'capture_failed',
+        'capture_size_limit' => 'capture_failed',
+        'capture_private_key_in_source' => 'capture_failed',
+        'capture_source_changed' => 'capture_failed',
+        'capture_private_overlap' => 'capture_failed',
         'schedule_storage_wait' => 'schedule_skipped',
         'legacy_http_retry' => 'transfer_connection',
         'worker_lost_waiting' => 'transfer_connection',
@@ -47,6 +57,16 @@ final class BackupHistory
         'capture_path_collision' => ['failed', '同じ名前として扱われるファイルまたはフォルダーがあり、取得を中止しました。'],
         'capture_path_review' => ['failed', '取得対象に含めるか未確認のファイルがあります。除外設定を確認してください。'],
         'capture_unsupported_engine' => ['failed', '保守なしで取得できない形式のデータベーステーブルがあり、取得を中止しました。'],
+        'capture_unsafe_path' => ['failed', 'ファイル名またはパスに使用できない文字（コロン : やバックスラッシュ \、制御文字など）が含まれるため、取得を中止しました。'],
+        'capture_unsafe_symlink' => ['failed', '取得対象外・除外対象を指す、リンク先が存在しない、または別のリンクを経由するシンボリックリンクがあるため、取得を中止しました。'],
+        'capture_hardlink' => ['failed', '複数のパスで実体を共有するハードリンクファイルが含まれるため、取得を中止しました。'],
+        'capture_special_entry' => ['failed', '特殊権限（setuid / setgid / sticky）または特殊ファイル（名前付きパイプ・ソケット等）が含まれるため、取得を中止しました。'],
+        'capture_unreadable_entry' => ['failed', '読み取れないファイルまたはフォルダーがあるため、取得を中止しました。'],
+        'capture_entry_limit' => ['failed', '取得対象のファイル・フォルダー総数が上限（500,000件）を超えたため、取得を中止しました。'],
+        'capture_size_limit' => ['failed', '取得対象の総容量がバックアップの上限を超えたため、取得を中止しました。'],
+        'capture_private_key_in_source' => ['failed', '取得対象の中に復号用のage秘密鍵ファイルが含まれているため、安全のため取得を中止しました。'],
+        'capture_source_changed' => ['failed', '取得中にファイルまたはフォルダーの内容・サイズ・種別が変更されたため、整合性を保てず取得を中止しました。'],
+        'capture_private_overlap' => ['failed', 'バックアップの作業領域または重複索引の保存先が取得対象と重なっているため、取得を中止しました。'],
         'transfer_connection' => ['interrupted', 'R2への接続が途切れました。保存済みの位置から転送を再開できます。'],
         'transfer_failed' => ['interrupted', '転送または照合を完了できませんでした。保存済みの位置から転送を再開できます。'],
         'schedule_retained_limit' => ['skipped', '未完了の定期バックアップが保管上限の2世代に達したため、新規取得を見送りました。実行履歴で中断原因を確認してください。転送可能な現在の世代は、原因を解消して「バックアップ設定」の「暗号文の転送を再開」を実行し、最終照合が完了すると枠が空きます。'],
@@ -98,6 +118,8 @@ final class BackupHistory
             $event['message'] = self::EVENTS[$event['code']][1];
             $status = $event['httpStatus'] ?? null;
             if (is_int($status) && $status >= 100 && $status <= 599) { $event['message'] .= '（HTTP ' . $status . '）'; }
+            $blockerPath = CaptureBlocker::sanitizeRelativePath($event['blockerPath'] ?? null);
+            if ($blockerPath !== null) { $event['blockerPath'] = $blockerPath; } else { unset($event['blockerPath']); }
         }
         unset($event);
         return $run;
@@ -136,11 +158,12 @@ final class BackupHistory
         });
     }
 
-    public function record(array $state, string $code, ?int $bytes = null, ?int $httpStatus = null): void
+    public function record(array $state, string $code, ?int $bytes = null, ?int $httpStatus = null, ?string $blockerPath = null): void
     {
         $id = $state['id'] ?? null;
         if (!self::isId($id) || !isset(self::EVENTS[$code]) || str_starts_with($code, 'schedule_')) { return; }
-        $this->change(static function (array &$runs) use ($state, $code, $bytes, $id, $httpStatus): bool {
+        $cleanPath = CaptureBlocker::sanitizeRelativePath($blockerPath);
+        $this->change(static function (array &$runs) use ($state, $code, $bytes, $id, $httpStatus, $cleanPath): bool {
             $index = self::index($runs, $id);
             $run = $index === null ? self::newRun($id, $state, 'unknown', null) : $runs[$index];
             if ($code === 'scheduled_released' && $run['source'] === 'unknown'
@@ -158,7 +181,7 @@ final class BackupHistory
                 && ($run['status'] !== 'queued' || ($run['_launchId'] ?? null) !== ($state['launchId'] ?? null))) { return false; }
             if ($code === 'resumed' && $run['status'] !== 'queued' && $run['status'] !== 'interrupted' && $index !== null) { return false; }
             $event = $code === 'cancelled' && $run['status'] === 'failed' ? 'failed_cleanup' : $code;
-            if (!self::apply($run, $state, $event, $bytes, $httpStatus)) { return false; }
+            if (!self::apply($run, $state, $event, $bytes, $httpStatus, $cleanPath)) { return false; }
             if ($index !== null) { array_splice($runs, $index, 1); }
             array_unshift($runs, $run);
             return true;
@@ -207,12 +230,7 @@ final class BackupHistory
 
     public static function captureError(\Throwable $error): string
     {
-        if ($error instanceof ScheduledStorageLimit) {
-            return $error->outcome() === 'storage_wait' ? 'capture_storage_wait' : 'capture_low_space';
-        }
-        if ($error instanceof SourcePathCollision) { return 'capture_path_collision'; }
-        if ($error instanceof SourcePathReviewRequired) { return 'capture_path_review'; }
-        return $error instanceof UnsupportedOnlineDatabaseEngine ? 'capture_unsupported_engine' : 'capture_failed';
+        return CaptureBlocker::fromThrowable($error)['code'];
     }
 
     public static function transferError(\Throwable $error): string
@@ -296,18 +314,21 @@ final class BackupHistory
             'settings' => $settings, 'events' => []];
     }
 
-    private static function apply(array &$run, array $state, string $code, ?int $bytes, ?int $httpStatus = null): bool
+    private static function apply(array &$run, array $state, string $code, ?int $bytes, ?int $httpStatus = null, ?string $blockerPath = null): bool
     {
         $at = self::now();
         $status = self::EVENTS[$code][0];
         $last = end($run['events']);
         $storedCode = self::RETRY_EVENTS[$code] ?? $code;
         if ($httpStatus !== null && ($httpStatus < 100 || $httpStatus > 599)) { $httpStatus = null; }
-        if ($last !== false && ($last['httpStatus'] ?? null) === $httpStatus && $last['code'] === $storedCode && ($last['retry'] ?? $storedCode) === $code
+        $cleanPath = CaptureBlocker::sanitizeRelativePath($blockerPath);
+        if ($last !== false && ($last['httpStatus'] ?? null) === $httpStatus && ($last['blockerPath'] ?? null) === $cleanPath
+            && $last['code'] === $storedCode && ($last['retry'] ?? $storedCode) === $code
             && (!self::isId($state['launchId'] ?? null) || ($run['_launchId'] ?? null) === $state['launchId'])) { return false; }
         $event = ['at' => $at, 'code' => $storedCode];
         if ($storedCode !== $code) { $event['retry'] = $code; }
         if ($httpStatus !== null) { $event['httpStatus'] = $httpStatus; }
+        if ($cleanPath !== null) { $event['blockerPath'] = $cleanPath; }
         $run['events'][] = $event;
         if (count($run['events']) > self::MAX_EVENTS) { array_splice($run['events'], 1, 1); }
         $run['status'] = $status; $run['updatedAt'] = $at;
@@ -369,6 +390,9 @@ final class BackupHistory
             }
             foreach ($run['events'] as $event) {
                 if (!is_array($event) || !is_string($event['code'] ?? null) || !isset(self::EVENTS[$event['code']]) || !is_string($event['at'] ?? null) || strlen($event['at']) !== 20) {
+                    throw new \RuntimeException('バックアップ履歴を検証できません。');
+                }
+                if (isset($event['blockerPath']) && (!is_string($event['blockerPath']) || CaptureBlocker::sanitizeRelativePath($event['blockerPath']) !== $event['blockerPath'])) {
                     throw new \RuntimeException('バックアップ履歴を検証できません。');
                 }
             }

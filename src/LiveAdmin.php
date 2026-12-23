@@ -10,7 +10,7 @@ final class LiveAdmin
         add_action('wp_ajax_wrb_live', [self::class, 'ajax']);
         add_action('admin_enqueue_scripts', static function (string $hook) use ($pluginFile): void {
             if (!in_array($hook, ['tools_page_' . WordPressAdmin::PAGE, 'toplevel_page_' . WordPressAdmin::PAGE], true) || defined('WRB_SYNTHETIC_RUNTIME_PROFILE')) { return; }
-            wp_enqueue_script('wrb-live', plugins_url('assets/live.js', $pluginFile), [], '0.6.3', true);
+            wp_enqueue_script('wrb-live', plugins_url('assets/live.js', $pluginFile), [], '0.7.6', true);
             wp_enqueue_script('wrb-schedule-rules', plugins_url('assets/schedule-rules.js', $pluginFile), [], '1', true);
             wp_localize_script('wrb-live', 'wrbLive', ['url' => admin_url('admin-ajax.php'), 'nonce' => wp_create_nonce('wrb_live')]);
         });
@@ -176,6 +176,10 @@ final class LiveAdmin
             }
             if ($command === 'media') {
                 wp_send_json_success((new LiveMediaAudit())->step(self::post('run', 32), self::post('restart', 1) === '1'));
+                return;
+            }
+            if ($command === 'preflight') {
+                wp_send_json_success((new LiveSourceAudit())->step(self::post('run', 32), self::post('restart', 1) === '1'));
                 return;
             }
             $settings = LiveSettings::load();

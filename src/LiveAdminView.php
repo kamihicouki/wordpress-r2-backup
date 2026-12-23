@@ -226,6 +226,7 @@ final class LiveAdminView
         }
         echo '<li><span class="dashicons dashicons-privacy" aria-hidden="true"></span> <a href="' . esc_url(LiveAdmin::url('privacy')) . '">保存範囲と除外設定を確認</a>。開始時に対象と依存関係を照合し、安全に保存できなければ停止します。</li></ul></section>';
         self::mediaAudit($busy);
+        self::sourceAudit(in_array($state['status'] ?? '', ['queued', 'capturing', 'uploading'], true));
         // The script redraws this panel from the same public fields and keeps polling while a run is active. Without the
         // script, the server-rendered summary stays accurate as of this page load. Only allow-listed fields reach the page.
         $public = self::publicState($state);
@@ -235,6 +236,13 @@ final class LiveAdminView
             echo '<p>状態 ' . esc_html(self::statusLabel($public['status'])) . '　転送 ' . (int) ($public['completed'] ?? 0) . ' / ' . (int) ($public['total'] ?? 0) . ' 項目</p>';
             if (($public['consistencyMode'] ?? null) === 'online') { echo '<p>取得方法: 保守なし（DBとファイルの取得時点に差がある場合があります）</p>'; }
             if (isset($public['startedAt'])) { echo '<p class="wrb-muted">開始 ' . esc_html($public['startedAt']) . '（UTC）</p>'; }
+            if ($public['status'] === 'failed' && isset($public['blocker'])) {
+                echo '<div class="wrb-alert wrb-alert-stack"><p><strong>バックアップできない原因：' . esc_html($public['blocker']['label']) . '</strong></p>';
+                if (isset($public['blocker']['path'])) {
+                    echo '<p>該当パス（先頭1件）: <code>' . esc_html($public['blocker']['path']) . '</code></p>';
+                }
+                echo '<p>次にすること: ' . esc_html($public['blocker']['next']) . '</p></div>';
+            }
         }
         if (isset($public['sharing'])) { echo '<p>' . esc_html(self::sharingSummary($public['sharing'])) . '</p>'; }
         echo '</div><p class="wrb-muted" id="wrb-live-checked">この表示は画面を開いた時点の記録です。</p><div id="wrb-live-detail"></div></section>';
@@ -400,6 +408,22 @@ final class LiveAdminView
         echo '<p class="description">バックアップ開始前にも確認します。検査後にファイルが変わる場合があります。記事内だけで参照される画像や外部URL、個別の除外指定による不足は、この検査では判定しません。バックアップの照合成功と、画像を含むサイト全体の復元確認は別です。</p><noscript><p>画像確認にはJavaScriptが必要です。現在の検査結果だけを表示しています。</p></noscript></section>';
     }
 
+    private static function sourceAudit(bool $busy): void
+    {
+        $auditError = null;
+        try { $audit = LiveSourceAudit::current(); }
+        catch (\RuntimeException $error) { $audit = null; $auditError = '前回の事前確認記録を読み取れません。未確認として、もう一度確認してください。'; }
+        $done = $audit !== null && $audit['done'];
+        $warning = $auditError !== null || ($audit !== null && $audit['warning']);
+        echo '<section class="wrb-panel" data-wrb-source-audit data-wrb-source-done="' . ($done ? '1' : '0') . '" data-wrb-source-warning="' . ($warning ? '1' : '0') . '" data-wrb-source-checked-at="' . (int) ($audit['checkedAt'] ?? 0) . '"><h2>取得対象ファイルの事前確認</h2>';
+        echo '<p>バックアップ対象内のファイル名（コロン等の禁止文字）、非対応のシンボリックリンク・ハードリンク、権限、件数上限など、取得が途中で止まる原因がないかを現在の除外設定に沿って事前に検査します（元データの変更は行いません）。</p>';
+        echo '<div id="wrb-source-audit-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"' . ($warning ? ' class="wrb-alert wrb-alert-stack"' : '') . '>';
+        if ($auditError !== null) { echo '<p>' . esc_html($auditError) . '</p>'; }
+        foreach (LiveSourceAudit::lines($audit) as $line) { echo '<p>' . esc_html($line) . '</p>'; }
+        echo '</div><p><button type="button" class="button" aria-controls="wrb-source-audit-status" data-wrb-source-check' . ($busy ? ' disabled' : '') . '>取得対象ファイルを確認</button></p>';
+        echo '<p class="description">ファイル数が多い環境では完了まで数分かかる場合があります。警告が表示された場合は、該当ファイルを整理するか「保存範囲と除外設定」で除外してください。</p><noscript><p>事前確認の実行にはJavaScriptが必要です。現在の検査結果だけを表示しています。</p></noscript></section>';
+    }
+
     private static function restore(?array $settings): void
     {
         WordPressRestoreAdmin::render($settings);
@@ -485,6 +509,20 @@ final class LiveAdminView
                 foreach (['sharedPacks', 'pages', 'newPacks', 'otherObjects', 'publication'] as $kind) {
                     if (is_array($measurements['transfer'][$kind] ?? null)) { $public['measurements']['transfer'][$kind] = self::integers($measurements['transfer'][$kind]); }
                 }
+            }
+        }
+        if (is_array($state['blocker'] ?? null) && is_string($state['blocker']['code'] ?? null)) {
+            $detail = CaptureBlocker::describe($state['blocker']['code']);
+            if ($detail !== null) {
+                $blocker = [
+                    'code' => $state['blocker']['code'],
+                    'label' => $detail['label'],
+                    'summary' => $detail['summary'],
+                    'next' => $detail['next'],
+                ];
+                $cleanPath = CaptureBlocker::sanitizeRelativePath($state['blocker']['path'] ?? null);
+                if ($cleanPath !== null) { $blocker['path'] = $cleanPath; }
+                $public['blocker'] = $blocker;
             }
         }
         return $public;

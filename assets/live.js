@@ -104,6 +104,9 @@
     const mediaStatus = document.getElementById('wrb-media-status');
     const mediaAck = document.getElementById('wrb-media-ack');
     const mediaAckWrap = document.querySelector('[data-wrb-media-ack]');
+    const sourceAudit = document.querySelector('[data-wrb-source-audit]');
+    const sourceButton = document.querySelector('[data-wrb-source-check]');
+    const sourceStatus = document.getElementById('wrb-source-audit-status');
     const mode = () => document.querySelector('[name="wrb_manual_mode"]:checked')?.value || 'maintenance';
     const maintenanceConfirm = document.querySelector('[data-wrb-maintenance-confirm]');
     const onlineConfirm = document.querySelector('[data-wrb-online-confirm]');
@@ -113,7 +116,7 @@
     };
     document.querySelectorAll('[name="wrb_manual_mode"]').forEach(input => input.addEventListener('change', updateMode));
     updateMode();
-    const controls = [...buttons, ...(mediaButton ? [mediaButton] : [])];
+    const controls = [...buttons, ...(mediaButton ? [mediaButton] : []), ...(sourceButton ? [sourceButton] : [])];
     const disabled = new WeakMap(controls.map(button => [button, button.disabled]));
     let lastState = null;
     // reachable: whether the last attempt to read the state succeeded. Without it, start and resume stay disabled.
@@ -136,6 +139,7 @@
             else { button.disabled = running || disabled.get(button); }
         });
         if (mediaButton) mediaButton.disabled = running || disabled.get(mediaButton);
+        if (sourceButton) sourceButton.disabled = running || !lastReach.reachable || isActive(lastState);
     };
     const setRunning = value => { running = value; updateControls(); };
     // Announcements go to one polite status region, only when something changes; nothing here moves the focus.
@@ -272,6 +276,21 @@
             if (state.consistencyMode === 'online') summary.push(el('p', { text: '取得方法：保守なし（DBとファイルの取得時点に差がある場合があります）' }));
             const started = when(state.startedAt), finished = when(state.completedAt);
             if (started) summary.push(el('p', { className: 'wrb-muted', text: `開始 ${clock(started)}` + (finished ? `　完了 ${clock(finished)}（所要 ${duration(finished - started)}）` : '') }));
+            if (state.status === 'failed' && state.blocker && typeof state.blocker === 'object') {
+                const alertLines = [];
+                if (typeof state.blocker.label === 'string' && state.blocker.label) {
+                    alertLines.push(el('p', {}, [el('strong', { text: `バックアップできない原因：${state.blocker.label}` })]));
+                }
+                if (typeof state.blocker.path === 'string' && state.blocker.path) {
+                    alertLines.push(el('p', {}, ['該当パス（先頭1件）: ', el('code', { text: state.blocker.path })]));
+                }
+                if (typeof state.blocker.next === 'string' && state.blocker.next) {
+                    alertLines.push(el('p', { text: `次にすること: ${state.blocker.next}` }));
+                }
+                if (alertLines.length) {
+                    summary.push(el('div', { className: 'wrb-alert wrb-alert-stack', attrs: { role: 'alert' } }, alertLines));
+                }
+            }
             const sharing = sharingSummary(state.sharing); if (sharing) summary.push(el('p', { text: sharing }));
         }
         panel.replaceChildren(...summary);
@@ -318,7 +337,7 @@
             if (response.status === 403) throw new Error('画面の有効期限が切れたか、権限を確認できません。画面を再読み込みしてください。');
             throw new Unreachable('サーバーの応答を読み取れないため、現在の状態を確認できません。応答が戻りしだい自動で表示します。');
         }
-        if (!response.ok || !result.success) throw new Error(result.data?.message || (command === 'media' ? '画像ファイルの確認を完了できませんでした。' : 'バックアップ処理を完了できませんでした。'));
+        if (!response.ok || !result.success) throw new Error(result.data?.message || (command === 'media' ? '画像ファイルの確認を完了できませんでした。' : (command === 'preflight' ? '取得対象ファイルの事前確認を完了できませんでした。' : 'バックアップ処理を完了できませんでした。')));
         return result.data;
     }
 
@@ -404,6 +423,46 @@
         try { await checkMedia(); mediaStatus?.focus(); }
         catch (error) { mediaFailure(error); }
         finally { setRunning(false); }
+    });
+    function showSourceAudit(report) {
+        if (!sourceAudit || !sourceStatus || typeof report?.done !== 'boolean' || !Array.isArray(report.lines)) {
+            throw new Error('取得対象ファイルの事前確認が未完了です。保守状態の解除後にもう一度確認してください。');
+        }
+        const paragraphs = report.lines.map(line => el('p', { text: line }));
+        sourceStatus.replaceChildren(...paragraphs);
+        sourceStatus.classList.toggle('wrb-alert', !!report.warning);
+        sourceStatus.classList.toggle('wrb-alert-stack', !!report.warning);
+        sourceAudit.dataset.wrbSourceDone = report.done ? '1' : '0';
+        sourceAudit.dataset.wrbSourceWarning = report.warning ? '1' : '0';
+        sourceAudit.dataset.wrbSourceCheckedAt = String(report.checkedAt || 0);
+    }
+    async function checkSourceAudit() {
+        if (sourceAudit) sourceAudit.dataset.wrbSourceDone = '0';
+        if (sourceStatus) {
+            sourceStatus.classList.toggle('wrb-alert', false); sourceStatus.classList.toggle('wrb-alert-stack', false);
+            sourceStatus.textContent = '取得対象ファイルとフォルダーを走査しています。';
+        }
+        let report = await send('preflight', { restart: '1' });
+        showSourceAudit(report);
+        while (!report.done) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+            report = await send('preflight', { run: report.runId });
+            showSourceAudit(report);
+        }
+        return report;
+    }
+    sourceButton?.addEventListener('click', async () => {
+        if (running) return;
+        setRunning(true);
+        try { await checkSourceAudit(); sourceStatus?.focus(); }
+        catch (error) {
+            if (sourceAudit) sourceAudit.dataset.wrbSourceDone = '0';
+            if (sourceStatus) {
+                sourceStatus.textContent = error.message + ' 検査は未完了です。';
+                sourceStatus.classList.toggle('wrb-alert', true); sourceStatus.classList.toggle('wrb-alert-stack', true);
+            }
+            sourceStatus?.focus();
+        } finally { setRunning(false); }
     });
     async function run(command) {
         if (running) return;

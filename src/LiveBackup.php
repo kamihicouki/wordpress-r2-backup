@@ -15,6 +15,7 @@ final class LiveBackup
     private DirectR2Repository $repository;
     private BackupHistory $history;
     private ?string $historyUploadRun = null;
+    private int $lastCancelCheck = 0;
 
     public function __construct(array $settings, ?DirectR2Repository $repository = null)
     {
@@ -564,6 +565,7 @@ final class LiveBackup
             }
             if ($queued) { $this->history->record($state, 'capture_started'); }
             else { $this->history->start($state, $this->settings, $mode); }
+            $this->assertNotCancelled($state['id'], true);
             if (function_exists('set_time_limit')) { @set_time_limit(0); }
             $lastRefresh = 0;
             $progressSnapshot = [];
@@ -596,6 +598,7 @@ final class LiveBackup
             $job['state']['message'] = '暗号化済みデータをR2へ転送できます。';
             // WordPress stops respecting .maintenance after ten minutes. Never publish a capture if it lapsed, even if
             // capture returned without another progress callback, or the job write itself took too long.
+            $this->assertNotCancelled($state['id'], true);
             $this->assertBoundSettingsUnchanged($state);
             if ($mode === 'maintenance') { $this->assertFreshMaintenance($maintenance, $owner, $marker); }
             $this->saveJob($directory, $job);
@@ -612,18 +615,45 @@ final class LiveBackup
             if (!empty($freshScheduled)) { @unlink($directory . '/capture-owner.json'); }
             $this->history->record($job['state'], 'upload_started');
             return $job['state'];
+        } catch (CaptureCancelled $cancelled) {
+            if (isset($state)) {
+                if (isset($directory) && is_dir($directory) && @lstat($directory . '/interrupted-operation.json') === false) {
+                    try { $this->removePrivateDirectory($directory); }
+                    catch (\Throwable $cleanupError) { error_log('WordPress R2 Backup: 取り消し時の作業領域を片付けられませんでした。'); }
+                }
+                $this->clearCancelMarker((string) ($state['id'] ?? ''));
+                $state['status'] = 'cancelled';
+                $state['message'] = '未完了の実行を取り消しました。未完了の暗号文は完了世代として公開していません。';
+                $this->setState($state);
+                $this->history->record($state, 'cancelled');
+                return $state;
+            }
+            throw $cancelled;
         } catch (\Throwable $error) {
             if (isset($state)) {
-                $state['status'] = 'failed'; $state['message'] = $error instanceof UnsupportedOnlineDatabaseEngine
-                    ? '保守なしでは、対象データベースにInnoDB以外のテーブルがあるため実行できません。'
-                    : '取得を完了できませんでした。安全な完了世代は公開していません。';
-                if ($error instanceof ScheduledStorageLimit) { $state['message'] = $error->getMessage(); }
+                $classified = CaptureBlocker::fromThrowable($error);
+                $code = $classified['code'];
+                $blockerPath = $classified['path'];
+                $detail = CaptureBlocker::describe($code);
+                $state['status'] = 'failed';
+                if ($error instanceof ScheduledStorageLimit) {
+                    $state['message'] = $error->getMessage();
+                } elseif ($error instanceof UnsupportedOnlineDatabaseEngine) {
+                    $state['message'] = '保守なしでは、対象データベースにInnoDB以外のテーブルがあるため実行できません。';
+                } elseif ($detail !== null) {
+                    $state['message'] = $detail['summary'];
+                } else {
+                    $state['message'] = '取得を完了できませんでした。安全な完了世代は公開していません。';
+                }
+                if ($detail !== null) {
+                    $state['blocker'] = ['code' => $code] + ($blockerPath !== null ? ['path' => $blockerPath] : []);
+                }
                 try { $this->setState($state); }
                 catch (\Throwable $persistenceError) {
                     error_log('WordPress R2 Backup: 取得失敗を保存できませんでした。');
                     throw $error;
                 }
-                $this->history->record($state, BackupHistory::captureError($error));
+                $this->history->record($state, $code, null, null, $blockerPath);
                 if (isset($captureOwner) && @lstat($directory . '/capture-owner.json') === false
                     && @lstat($directory . '/job.json') === false && @lstat($directory . '/capture-ready') === false) {
                     // The owner marker itself may have failed before any capture output existed.
@@ -655,6 +685,7 @@ final class LiveBackup
         try {
             $state = $this->state();
             if ($state === null || $state['status'] !== 'uploading' || !preg_match('/\A[a-f0-9]{64}\z/D', $state['id'])) { throw new \RuntimeException('転送を再開する操作がありません。'); }
+            if ($this->hasCancelMarker($state['id'])) { return $this->cancelUnderLock($state); }
             $directory = FileSafety::privateDirectory($this->workspace . '/job-' . $state['id']);
             $job = $this->readJob($directory);
             $this->assertCaptureGuard($directory, $state, $job['state'] ?? []);
@@ -956,35 +987,135 @@ final class LiveBackup
         } finally { flock($lock, LOCK_UN); fclose($lock); }
     }
 
-    public function cancel(): void
+    public function cancel(int $waitMilliseconds = 20000): void
     {
-        $lock = $this->lock();
+        $lock = self::tryLockWorkspace($this->workspace);
+        if ($lock === null) {
+            $active = $this->operationState();
+            $activeId = is_array($active) ? ($active['id'] ?? null) : null;
+            if (!is_array($active) || !in_array($active['status'] ?? '', ['queued', 'capturing', 'uploading'], true)
+                || !is_string($activeId) || !preg_match('/\A[a-f0-9]{64}\z/D', $activeId)) {
+                throw new \RuntimeException('別のバックアップ処理が実行中です。');
+            }
+            $this->writeCancelMarker($activeId);
+            $deadline = hrtime(true) + max(0, $waitMilliseconds) * 1000000;
+            while ($lock === null && hrtime(true) < $deadline) {
+                usleep(100000);
+                $lock = self::tryLockWorkspace($this->workspace);
+            }
+            if ($lock === null) {
+                throw new \RuntimeException('取り消し要求を記録しました。バックグラウンド処理の停止完了まで数秒待ってから画面を更新してください。');
+            }
+            try {
+                $current = $this->state();
+                if ($current !== null && ($current['id'] ?? null) === $activeId && ($current['status'] ?? null) === 'cancelled') {
+                    $this->clearCancelMarker($activeId);
+                    return;
+                }
+                if ($current === null || !in_array($current['status'] ?? '', ['queued', 'capturing', 'uploading', 'failed'], true)) {
+                    $this->clearCancelMarker($activeId);
+                    return;
+                }
+                $this->cancelUnderLock($current);
+                return;
+            } finally { flock($lock, LOCK_UN); fclose($lock); }
+        }
         try {
             $state = $this->state();
             if ($state === null || !in_array($state['status'], ['queued', 'capturing', 'uploading', 'failed'], true)) { throw new \RuntimeException('取り消す未完了の実行がありません。'); }
-            $maintenance = rtrim(ABSPATH, '/') . '/.maintenance';
-            $stat = @lstat($maintenance);
-            $owner = $state['maintenanceOwner'] ?? null;
-            if ($stat !== false) {
-                if (!is_array($owner) || !$this->ownsMaintenance($maintenance, $owner)) {
-                    throw new \RuntimeException('他の処理の保守状態があるため解除できません。');
-                }
-                unlink($maintenance);
-            }
-            if (preg_match('/\A[a-f0-9]{64}\z/D', $state['id'])) {
-                $directory = $this->workspace . '/job-' . $state['id'];
-                if (is_dir($directory) && @lstat($directory . '/interrupted-operation.json') === false) {
-                    FileSafety::privateDirectory($directory);
-                    $job = is_file($directory . '/job.json') ? $this->readJob($directory) : null;
-                    if (($job['version'] ?? null) === 4 || $job === null) { $this->removePrivateDirectory($directory); }
-                    else { $this->clearCiphertexts($directory); }
-                }
-            }
-            $state['status'] = 'cancelled';
-            $state['message'] = '未完了の実行を取り消しました。未完了の暗号文は完了世代として公開していません。';
-            $this->setState($state);
-            $this->history->record($state, 'cancelled');
+            $this->cancelUnderLock($state);
         } finally { flock($lock, LOCK_UN); fclose($lock); }
+    }
+
+    private function cancelUnderLock(array $state): array
+    {
+        $maintenance = rtrim(ABSPATH, '/') . '/.maintenance';
+        $stat = @lstat($maintenance);
+        $owner = $state['maintenanceOwner'] ?? null;
+        if ($stat !== false) {
+            if (!is_array($owner) || !$this->ownsMaintenance($maintenance, $owner)) {
+                throw new \RuntimeException('他の処理の保守状態があるため解除できません。');
+            }
+            unlink($maintenance);
+        }
+        if (is_string($state['id'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $state['id'])) {
+            $directory = $this->workspace . '/job-' . $state['id'];
+            if (is_dir($directory) && @lstat($directory . '/interrupted-operation.json') === false) {
+                FileSafety::privateDirectory($directory);
+                $job = is_file($directory . '/job.json') ? $this->readJob($directory) : null;
+                if (($job['version'] ?? null) === 4 || $job === null) { $this->removePrivateDirectory($directory); }
+                else { $this->clearCiphertexts($directory); }
+            }
+            $this->clearCancelMarker($state['id']);
+        }
+        $state['status'] = 'cancelled';
+        $state['message'] = '未完了の実行を取り消しました。未完了の暗号文は完了世代として公開していません。';
+        $this->setState($state);
+        $this->history->record($state, 'cancelled');
+        return $state;
+    }
+
+    private function cancelMarkerPath(string $id): string
+    {
+        if (!preg_match('/\A[a-f0-9]{64}\z/D', $id)) { throw new \RuntimeException('取り消し対象の識別子が不正です。'); }
+        return $this->workspace . '/cancel-' . $id . '.json';
+    }
+
+    private function clearCancelMarker(string $id): void
+    {
+        if (!preg_match('/\A[a-f0-9]{64}\z/D', $id)) { return; }
+        $path = $this->cancelMarkerPath($id);
+        if (@lstat($path) !== false) { @unlink($path); }
+    }
+
+    private function writeCancelMarker(string $id): void
+    {
+        FileSafety::privateDirectory($this->workspace);
+        $target = $this->cancelMarkerPath($id);
+        FileSafety::assertNoLinks($target);
+        $temp = $this->workspace . '/.cancel-' . bin2hex(random_bytes(8)) . '.tmp';
+        $body = json_encode(['id' => $id, 'requestedAt' => gmdate('Y-m-d\TH:i:s\Z')], JSON_THROW_ON_ERROR);
+        $mask = umask(0077);
+        try { $stream = @fopen($temp, 'xb'); }
+        finally { umask($mask); }
+        if (!is_resource($stream)) { throw new \RuntimeException('取り消し要求を記録できません。'); }
+        try {
+            if (!chmod($temp, 0600) || fwrite($stream, $body) !== strlen($body) || !FileSafety::sync($stream)) {
+                throw new \RuntimeException('取り消し要求を記録できません。');
+            }
+        } finally { fclose($stream); }
+        if (!@rename($temp, $target)) {
+            @unlink($temp);
+            throw new \RuntimeException('取り消し要求を確定できません。');
+        }
+    }
+
+    private function hasCancelMarker(string $id): bool
+    {
+        if (!preg_match('/\A[a-f0-9]{64}\z/D', $id)) { return false; }
+        $path = $this->cancelMarkerPath($id);
+        clearstatcache(true, $path);
+        $stat = @lstat($path);
+        if (!is_array($stat)) { return false; }
+        if (($stat['mode'] & 0170000) !== 0100000 || ($stat['mode'] & 0777) !== 0600 || $stat['nlink'] !== 1
+            || $stat['size'] <= 0 || $stat['size'] > 1024
+            || (function_exists('posix_geteuid') && $stat['uid'] !== posix_geteuid())) {
+            return false;
+        }
+        $raw = @file_get_contents($path, false, null, 0, 1024);
+        if (!is_string($raw)) { return false; }
+        $decoded = json_decode($raw, true, 8);
+        return is_array($decoded) && ($decoded['id'] ?? null) === $id;
+    }
+
+    private function assertNotCancelled(string $id, bool $force = false): void
+    {
+        $now = time();
+        if (!$force && $now === $this->lastCancelCheck) { return; }
+        $this->lastCancelCheck = $now;
+        if ($this->hasCancelMarker($id)) {
+            throw new CaptureCancelled('未完了の実行を取り消しました。');
+        }
     }
 
     private function manifest(array $job): array
@@ -1063,6 +1194,7 @@ final class LiveBackup
     private function recordCaptureProgress(array &$current, array $update, string $id, string $maintenance, array $owner, string &$marker, int &$lastRefresh): void
     {
         $current=$this->mergeProgress($current,$update);
+        $this->assertNotCancelled($id);
         if (time()-$lastRefresh<15) { return; }
         $this->refreshMaintenance($maintenance,$owner,$marker);
         $this->writeProgress($current+['id'=>$id,'updatedAt'=>gmdate('Y-m-d\TH:i:s\Z')]);
@@ -1073,6 +1205,7 @@ final class LiveBackup
     private function recordOnlineProgress(array &$current, array $update, string $id, int &$lastRefresh, bool $scheduled = false): void
     {
         $current = $this->mergeProgress($current, $update);
+        $this->assertNotCancelled($id);
         if (time() - $lastRefresh < 15) { return; }
         if ($scheduled) { $this->assertScheduledFreeSpace(); }
         $this->writeProgress($current + ['id' => $id, 'updatedAt' => gmdate('Y-m-d\TH:i:s\Z')]);
@@ -1229,6 +1362,19 @@ final class LiveBackup
         $lock = self::lockWorkspace(LiveSettings::workspace());
         try { return $operation(); }
         finally { flock($lock, LOCK_UN); fclose($lock); }
+    }
+
+    private static function tryLockWorkspace(string $workspace)
+    {
+        $path = $workspace . '/operation.lock';
+        FileSafety::assertNoLinks($path);
+        $lock = @fopen($path, 'c+be');
+        if (!is_resource($lock)) { return null; }
+        if (!@chmod($path, 0600) || !@flock($lock, LOCK_EX | LOCK_NB)) {
+            fclose($lock);
+            return null;
+        }
+        return $lock;
     }
 
     private static function lockWorkspace(string $workspace, bool $wait = false)
